@@ -58,7 +58,7 @@ def source(g,alternate):
 def caption(g):
     return f"{g['name']} - {g['platform']} - {g['year'] or '[confirmar ano]'}\n\n#{g['tag']} #Gameplay #Shorts #BenedictPlays\n\nCréditos: BenedictPlays"
 
-def render(g,alternate):
+def render(g,alternate,keep_start=False):
     global busy
     try:
         src=source(g,alternate);duration=probe(src)
@@ -69,39 +69,18 @@ def render(g,alternate):
             if not span:raise ValueError("O vídeo inteiro já foi usado.")
             previous=info.get('start',0)
             if abs(start-previous)<min(15,span/3):start=span if previous<span/2 else 0
-        # FFmpeg reads literal text from separate files, avoiding escaping titles.
+        if keep_start:start=info["start"]
+        from layout import background
         work=HOME/"render";work.mkdir(exist_ok=True)
-        fonts=Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"
-        shutil.copyfile(fonts/"arialbd.ttf",work/"bold.ttf")
-        shutil.copyfile(fonts/"arial.ttf",work/"regular.ttf")
-        fields=[g["name"].upper(),"Release: "+(g["year"] or "—"),"Publisher: "+(g["publisher"] or "—"),"Developer: "+(g["developer"] or "—"),"Platform: "+g["platform"],"BenedictPlays"]
-        for i,value in enumerate(fields):(work/f"t{i}.txt").write_text(value,encoding="utf-8")
-        # Gameplay is fitted, not stretched or cropped. Original sound only.
-        filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[base]"]
-        cover=work/"cover.png";has_cover=False
-        if g["cover"]:
+        cover=work/(g["id"]+".png")
+        if g["cover"] and not cover.exists():
             try:
-                if cover.exists():cover.unlink()
                 with urllib.request.urlopen(g["cover"],timeout=15) as r:cover.write_bytes(r.read())
-                has_cover=True
-            except Exception:has_cover=False
-        if has_cover:filters.extend(["[2:v]scale=324:458:force_original_aspect_ratio=decrease[cover]","[base][cover]overlay=60:1128[art]"]);base="[art]"
-        else:base="[base]"
-        textfilters=[]
-        for i,value in enumerate(fields):
-            if i==0:font="bold.ttf";size=min(118,int(1700/max(1,len(value))));x="(w-tw)/2";y="300-th/2"
-            elif i==5:font="regular.ttf";size=27;x="(w-tw)/2";y="1610-th/2"
-            else:font="regular.ttf";size=min(49,int(970/max(1,len(value))));x="410" if has_cover else "(w-tw)/2";y=f"{1155+(i-1)*110}-th/2"
-            textfilters.append(f"drawtext=fontfile={font}:textfile=t{i}.txt:expansion=none:fontcolor=white:fontsize={size}:x={x}:y={y}")
-        filters.append(base+",".join(textfilters)+",format=yuv420p[v]")
-        # Generate a static gradient background as PPM, independent of image libraries.
-        with (work/"bg.ppm").open("wb") as f:
-            f.write(b"P6\n1080 1920\n255\n")
-            for y in range(1920):
-                a=y/1919;v=round(90*(1-a)+16*a);f.write(bytes((v,v,v))*1080)
+            except OSError:pass
+        background(g,cover if cover.exists() else None,work/"bg.ppm")
+        filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
         cmd=[FF,"-y","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(src),"-loop","1","-framerate","60","-i","bg.ppm"]
-        if has_cover:cmd+=["-i","cover.png"]
         cmd+=["-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0?","-t","65","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-progress","pipe:1","-nostats",str(tmp)]
         log("Renderizando em 1080x1920 / 60 FPS...")
         with (HOME/"ffmpeg.log").open("w",encoding="utf-8") as errors:
