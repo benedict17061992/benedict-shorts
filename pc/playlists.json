@@ -1,0 +1,55 @@
+{
+  "source": "BenedictPlays",
+  "phase": 1,
+  "exclusive": true,
+  "preferred_duration_minutes": {
+    "min": 15,
+    "max": 60
+  },
+  "deduplicate_by": [
+    "game",
+    "platform"
+  ],
+  "playlists": [
+    {
+      "id": "PLz1UQhw0O7bYUjT5VfYMImZE0XUlGHnU3",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bYUjT5VfYMImZE0XUlGHnU3"
+    },
+    {
+      "id": "PLz1UQhw0O7bb_lwE8eYMukac9nUgvQECd",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bb_lwE8eYMukac9nUgvQECd"
+    },
+    {
+      "id": "PLz1UQhw0O7bYBNfrlnJHkvgmrgoyZigQW",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bYBNfrlnJHkvgmrgoyZigQW"
+    },
+    {
+      "id": "PLz1UQhw0O7bZN3zPScTP48Tfd85d76Hb8",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bZN3zPScTP48Tfd85d76Hb8"
+    },
+    {
+      "id": "PLz1UQhw0O7baRX4UP53UMoe1r5URvGhTu",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7baRX4UP53UMoe1r5URvGhTu"
+    },
+    {
+      "id": "PLz1UQhw0O7bZdZsrSEu_T-2Vcgu9lYuS8",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bZdZsrSEu_T-2Vcgu9lYuS8"
+    },
+    {
+      "id": "PLz1UQhw0O7bYz6ID9GDczOZ8xbHichqEb",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bYz6ID9GDczOZ8xbHichqEb"
+    },
+    {
+      "id": "PLz1UQhw0O7bbDIfywdK8jZc4brodiaCod",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bbDIfywdK8jZc4brodiaCod"
+    },
+    {
+      "id": "PLz1UQhw0O7bZX86f4qee6Ab8N94eMDqCP",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bZX86f4qee6Ab8N94eMDqCP"
+    },
+    {
+      "id": "PLz1UQhw0O7bZ5Qpl3-JXSCIn6TW0ltloA",
+      "url": "https://www.youtube.com/playlist?list=PLz1UQhw0O7bZ5Qpl3-JXSCIn6TW0ltloA"
+    }
+  ]
+}
