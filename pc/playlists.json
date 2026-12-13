@@ -2,10 +2,6 @@
   "source": "BenedictPlays",
   "phase": 1,
   "exclusive": true,
-  "preferred_duration_minutes": {
-    "min": 15,
-    "max": 60
-  },
   "deduplicate_by": [
     "game",
     "platform"
