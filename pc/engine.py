@@ -1,18 +1,17 @@
-# Benedict Shorts Engine - PC pilot. No Facebook files or credentials are accessed.
+import catalog, re, hmac
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
-from tkinter import Tk, filedialog
+
+
 
 HOME=Path(os.environ.get("LOCALAPPDATA",str(Path.home()))) / "BenedictShortsEngine"
 HOME.mkdir(parents=True,exist_ok=True)
 CACHE=HOME/"originals"; CACHE.mkdir(exist_ok=True)
-CONF=HOME/"config.json"; STATE=HOME/"state.json"
-GAMES=[
- dict(id="ps2-airblade",name="AirBlade",platform="PlayStation 2",year="2002",publisher="Namco Hometek",developer="Criterion Games",tag="PS2",author="Spazbo4",url="https://archive.org/download/PS2_Longplay_Airblade/PS2_Longplay_Airblade.mp4",cover=""),
- dict(id="snes-cool-world",name="Cool World",platform="Super Nintendo",year="1992",publisher="Ocean Software",developer="Painting by Numbers",tag="SNES",author="MadMatty",url="https://archive.org/download/snes-longplay-cool-world-us/SNES_Longplay_-_Cool_World_-_US.mp4",cover="https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/Cool%20World%20(USA).png")
-]
+CONF=HOME/"config.json"; STATE=HOME/"shorts.json"
+CAT=HOME/'catalog.json'
+if not CAT.exists():catalog.refresh(CAT)
+GAMES=json.loads(CAT.read_text(encoding='utf8'))
 def read(p,default):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
 def write(p,value):
@@ -20,16 +19,12 @@ def write(p,value):
     tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
     tmp.replace(p)
 config=read(CONF,{})
-if not Path(config.get("output","/missing-folder")).is_dir():
-    root=Tk();root.withdraw();root.attributes("-topmost",True)
-    dest=filedialog.askdirectory(title="Selecione a pasta Benedict Shorts sincronizada com Google Drive",mustexist=True,initialdir=str(Path.home()/"Desktop"))
-    root.destroy()
-    if not dest:sys.exit("Pasta nao selecionada.")
-    config["output"]=dest;write(CONF,config)
 OUT=Path(config["output"])
 FF=shutil.which("ffmpeg");PROBE=shutil.which("ffprobe")
 if not FF or not PROBE:sys.exit("FFmpeg ou FFprobe nao encontrado no PATH.")
-state=read(STATE,{"games":{},"selected":GAMES[0]["id"]})
+state=read(STATE,{"games":{}})
+if state.get("selected") not in {g["id"] for g in GAMES}:
+    state["selected"]=next(iter(state["games"]),GAMES[0]["id"])
 lock=threading.RLock()
 status="Pronto.";busy=False;token=secrets.token_urlsafe(32)
 def game(gid):
@@ -37,51 +32,49 @@ def game(gid):
 def log(text):
     global status
     with lock:status=text
-    print(text,flush=True)
+    if sys.stdout:print(text,flush=True)
 def probe(p):
-    data=subprocess.check_output([PROBE,"-v","error","-show_format","-show_streams","-of","json",str(p)],text=True,encoding="utf-8")
+    data=subprocess.check_output([PROBE,"-v","error","-show_format","-show_streams","-of","json",str(p)],creationflags=subprocess.CREATE_NO_WINDOW,text=True,encoding="utf-8")
     d=json.loads(data)
     if not any(s["codec_type"]=="video" for s in d["streams"]):raise RuntimeError("Arquivo sem video.")
     return float(d["format"]["duration"])
-def source(g):
-    p=CACHE/(g["id"]+".mp4")
-    if p.exists():
-        try:probe(p);return p
-        except Exception:p.unlink()
-    part=p.with_suffix(".part")
-    log("Baixando "+g["name"]+"...")
-    req=urllib.request.Request(g["url"],headers={"User-Agent":"BenedictShortsEngine/0.1"})
-    with urllib.request.urlopen(req,timeout=60) as r,part.open("wb") as f:
-        total=int(r.headers.get("Content-Length") or 0);n=0;last=0
-        while True:
-            chunk=r.read(1024*1024)
-            if not chunk:break
-            f.write(chunk);n+=len(chunk)
-            if time.monotonic()-last>2:
-                log(f"Download: {n/1048576:.0f} MB"+(f" / {total/1048576:.0f} MB" if total else ""));last=time.monotonic()
-        if total and n!=total:raise RuntimeError("Download incompleto.")
-    probe(part);part.replace(p);return p
+def originals(g):
+    return [CACHE/f"{v}.{ext}" for v in g["videos"] for ext in ("mkv","mp4","webm","mov") if (CACHE/f"{v}.{ext}").is_file()]
+
+def source(g,alternate):
+    info=state['games'].get(g['id'],{})
+    v=info.get('video') if alternate else None
+    if v not in g['videos']:v=random.choice(g['videos'])
+    for path in originals(g):
+        if path.stem==v:return path
+    log("Baixando "+g['name'])
+    node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
+    cmd=['yt-dlp','--no-playlist','--continue','--retries','10','--fragment-retries','10','-f','bestvideo+bestaudio/best','--merge-output-format','mkv','--no-progress','-o',str(CACHE/(v+'.%(ext)s'))]
+    if node.exists():cmd+=['--js-runtimes','node:'+str(node)]
+    with (HOME/'download.log').open('w') as f:
+        subprocess.run(cmd+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    return next(p for p in originals(g) if p.stem==v)
+
 def caption(g):
-    return g["name"]+" - "+g["platform"]+" - "+g["year"]+"\n\n#"+g["tag"]+" #Gameplay\n\nCredits: World of Longplays / "+g["author"]+"\nhttps://longplays.org/"
+    return f"{g['name']} - {g['platform']} - {g['year'] or '[confirmar ano]'}\n\n#{g['tag']} #Gameplay #Shorts #BenedictPlays\n\nCréditos: BenedictPlays"
+
 def render(g,alternate):
     global busy
     try:
-        src=source(g);duration=probe(src)
-        if duration<65:raise RuntimeError("Gameplay menor que 65 segundos.")
+        src=source(g,alternate);duration=probe(src)
         info=state["games"].get(g["id"],{})
-        lo=min(duration-65,duration*.20);hi=max(lo,min(duration-65,duration*.80))
-        start=random.uniform(lo,hi)
-        if alternate and hi-lo>30:
-            previous=info.get("start",-100)
-            for _ in range(20):
-                if abs(start-previous)>15:break
-                start=random.uniform(lo,hi)
+        span=max(0,duration-65)
+        start=random.uniform(0,span)
+        if alternate:
+            if not span:raise ValueError("O vídeo inteiro já foi usado.")
+            previous=info.get('start',0)
+            if abs(start-previous)<min(15,span/3):start=span if previous<span/2 else 0
         # FFmpeg reads literal text from separate files, avoiding escaping titles.
         work=HOME/"render";work.mkdir(exist_ok=True)
         fonts=Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"
         shutil.copyfile(fonts/"arialbd.ttf",work/"bold.ttf")
         shutil.copyfile(fonts/"arial.ttf",work/"regular.ttf")
-        fields=[g["name"].upper(),"Release: "+g["year"],"Publisher: "+g["publisher"],"Developer: "+g["developer"],"Platform: "+g["platform"],"World of Longplays / "+g["author"]]
+        fields=[g["name"].upper(),"Release: "+(g["year"] or "—"),"Publisher: "+(g["publisher"] or "—"),"Developer: "+(g["developer"] or "—"),"Platform: "+g["platform"],"BenedictPlays"]
         for i,value in enumerate(fields):(work/f"t{i}.txt").write_text(value,encoding="utf-8")
         # Gameplay is fitted, not stretched or cropped. Original sound only.
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[base]"]
@@ -112,82 +105,146 @@ def render(g,alternate):
         cmd+=["-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0?","-t","65","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-progress","pipe:1","-nostats",str(tmp)]
         log("Renderizando em 1080x1920 / 60 FPS...")
         with (HOME/"ffmpeg.log").open("w",encoding="utf-8") as errors:
-            proc=subprocess.Popen(cmd,cwd=work,stdout=subprocess.PIPE,stderr=errors,text=True)
+            proc=subprocess.Popen(cmd,cwd=work,stdout=subprocess.PIPE,stderr=errors,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
             for line in proc.stdout:
                 if line.startswith("out_time_us="):
                     try:log(f"Renderizando: {min(99,int(int(line.split('=')[1])/650000))}%")
                     except ValueError:pass
             if proc.wait()!=0:raise RuntimeError("FFmpeg falhou. Consulte ffmpeg.log na pasta do Engine.")
-        if probe(tmp)<64:raise RuntimeError("Renderizacao incompleta.")
-        name=g["id"]+"-"+str(int(time.time()))+".mp4"
-        # Completed file only: sync a temporary file then rename on same volume.
-        pending=OUT/(name+".part")
-        shutil.copyfile(tmp,pending);pending.replace(OUT/name)
-        (OUT/(Path(name).stem+".txt")).write_text(caption(g),encoding="utf-8")
-        tmp.unlink(missing_ok=True)
+        if probe(tmp)<min(duration,65)-0.3:raise RuntimeError("Renderizacao incompleta.")
+        name=g["id"]+".mp4"
         with lock:
-            old=state["games"].get(g["id"],{})
-            state["games"][g["id"]]={"state":"published" if old.get("state")=="published" else "generated","file":name,"start":start}
+            if not OUT.is_dir():raise ValueError("Pasta de saída indisponível")
+            tmp.replace(OUT/name)
+            state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"state":"generated"}
             write(STATE,state)
-        log("Short pronto! Google Drive esta sincronizando.")
+        log("Short pronto • "+g["name"])
     except Exception as e:log("Erro: "+str(e))
     finally:
         with lock:busy=False
-PAGE="""<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Benedict Shorts</title><style>body{background:#111315;color:#f4f4f4;font:16px system-ui;max-width:520px;margin:24px auto;padding:12px}button,select{background:#292d33;color:white;border:1px solid #484d55;border-radius:10px;padding:14px;margin:5px 0;width:100%;font:inherit}button.main{background:#eee;color:#111;font-weight:bold}button:disabled{opacity:.4}pre{white-space:pre-wrap;background:#191c20;padding:12px;border-radius:8px}small{color:#aaa}h2{margin-top:8px}</style><h2>BENEDICT SHORTS</h2><small>Engine PC · teste piloto</small><select id="games"></select><button class=main onclick="send('generate')">Gerar Shorts</button><button onclick="send('alternate')">Trocar trecho</button><p id="status"></p><pre id="caption"></pre><button onclick="copyText()">Copiar texto</button><button onclick="send('published')">Marcar como publicado</button><button onclick="send('pending')">Voltar a pendente</button><button onclick="if(confirm('Excluir somente o ultimo Short?'))send('delete_short')">Excluir Short</button><button onclick="if(confirm('Excluir original do cache?'))send('delete_original')">Excluir original</button><a href="https://drive.google.com/drive/computers" target="_blank" rel="noopener" style="color:#c6e2ff">Abrir Google Drive</a><script>const token='__TOKEN__';const sel=document.getElementById('games');let data;async function refresh(){try{const r=await fetch('/state',{cache:'no-store'});data=await r.json();const previous=sel.value;sel.replaceChildren();const randomOption=new Option('Sortear jogo pendente','random');sel.add(randomOption);for(const g of data.games){sel.add(new Option(g.name+' · '+g.platform+' · '+(g.state||'pendente'),g.id));}sel.value=previous||'random';if(!sel.value)sel.value='random';const g=data.games.find(x=>x.id===(sel.value==='random'?data.selected:sel.value));document.getElementById('caption').textContent=g?g.caption:'';document.getElementById('status').textContent=data.status;for(const b of document.querySelectorAll('button'))b.disabled=data.busy;}catch(e){document.getElementById('status').textContent='PC desconectado';}}async function send(action){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json','X-Command-Token':token},body:JSON.stringify({action,id:sel.value})});let j=await r.json();if(!r.ok)alert(j.error);await refresh();}catch(e){alert('PC desconectado');}}async function copyText(){let t=document.getElementById('caption').textContent;try{await navigator.clipboard.writeText(t);}catch(e){prompt('Copie o texto',t);}}sel.onchange=refresh;refresh();setInterval(refresh,2000);</script></html>"""
+
+def details(g):
+    if 'TpIGQbdUV-E' in g['videos']:
+        g=dict(g,publisher='Sony Computer Entertainment',developer='SingleTrac',cover='https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation/master/Named_Boxarts/Twisted%20Metal%20(USA).png')
+    return {**g,**state.get('metadata',{}).get(g['id'],{})}
+
+def pair(g):
+    return g['platform'],catalog.normalize(details(g)['name'])
+
+def published():
+    return {pair(g) for g in GAMES if state['games'].get(g['id'],{}).get('state')=='published'}
+
+def run(action,data):
+    global busy
+    if busy:raise ValueError('Aguarde o processamento.')
+    used=published()
+    if action=='random':
+        pool=[g for g in GAMES if pair(g) not in used and not state['games'].get(g['id'],{}).get('file')]
+        if not pool:raise ValueError('Todos os jogos estão prontos ou publicados.')
+        g=random.choice(pool)
+    else:g=game(data['id'])
+    k=g['id']
+    info=state['games'].setdefault(k,{})
+    if action in ('random','generate','alternate'):
+        if pair(g) in used:raise ValueError('Jogo já publicado nesta plataforma.')
+        if action=='alternate' and not info.get('file'):raise ValueError('Gere o Short primeiro.')
+        if action=='generate' and info.get('file'):raise ValueError('Use Trocar trecho.')
+        state['selected']=k
+        write(STATE,state)
+        busy=True
+        log('Preparando '+details(g)['name'])
+        threading.Thread(target=render,args=(details(g),action=='alternate'),daemon=True).start()
+        return
+    if action=='original':
+        for path in originals(g):path.unlink()
+        log('Original local excluído.')
+    elif action=='delete':
+        (OUT/(k+'.mp4')).unlink(missing_ok=True)
+        info.pop('file',None)
+        if info.get('state')!='published':info.clear()
+        log('Short excluído.')
+    elif action=='publish':info['state']='published'
+    elif action=='undo':info['state']='generated' if info.get('file') else ''
+    elif action=='edit':
+        values={key:data[key].strip()[:120] for key in ('name','year','publisher','developer')}
+        if not catalog.normalize(values['name']) or not re.fullmatch('[0-9]{4}',values['year']):raise ValueError('Confira nome e ano.')
+        state.setdefault('metadata',{})[k]=values
+        log('Dados salvos. Usados na próxima renderização.')
+    else:raise ValueError('Comando inválido.')
+    write(STATE,state)
+
+def snapshot():
+    used=published()
+    rows=[]
+    for item in GAMES:
+        g=details(item)
+        info=state['games'].get(g['id'],{})
+        rows.append(dict(id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],caption=caption(g),done=pair(g) in used,marked=info.get('state')=='published',ready=bool(info.get('file'))))
+    return rows
+
+KEY=HOME/'panel.key'
+if not KEY.exists():KEY.write_text(secrets.token_urlsafe(32))
+token=KEY.read_text().strip()
+PAGE=Path(__file__).with_name('panel.html').read_text(encoding='utf8')
 class Handler(BaseHTTPRequestHandler):
-    def response(self,status,body,typ="application/json; charset=utf-8"):
-        raw=body.encode("utf-8");self.send_response(status);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.send_header("X-Frame-Options","DENY");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(raw)
-    def trusted_host(self):
-        return self.headers.get('Host','').lower() in ('127.0.0.1:8765','localhost:8765')
+    def reply(self,obj,code=200,html=False):
+        body=(obj if html else json.dumps(obj)).encode()
+        self.send_response(code)
+        self.send_header('Content-Type',('text/html' if html else 'application/json')+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Content-Length',str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        if not self.trusted_host():self.response(403,'{"error":"Host nao autorizado"}');return
-        path=urlparse(self.path).path
-        if path=="/":self.response(200,PAGE.replace("__TOKEN__",token),"text/html; charset=utf-8")
-        elif path=="/state":
-            with lock:
-                self.response(200,json.dumps({"status":status,"busy":busy,"selected":state["selected"],"games":[{"id":g["id"],"name":g["name"],"platform":g["platform"],"caption":caption(g),"state":state["games"].get(g["id"],{}).get("state","")} for g in GAMES]},ensure_ascii=False))
-        else:self.response(404,'{"error":"Not found"}')
+        host=self.server.server_address[0]
+        if self.headers.get('Host') not in (host+':8765',*(['localhost:8765'] if host=='127.0.0.1' else [])):return self.reply({},403)
+        if self.path=='/':return self.reply(PAGE.replace('LOCAL_KEY',token if host=='127.0.0.1' else ''),html=True)
+        if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
+        with lock:
+            result=dict(status=status,busy=busy,selected=state['selected'])
+            if self.path=='/list':result['games']=snapshot()
+            self.reply(result)
+
     def do_POST(self):
-        global busy,status
-        if not self.trusted_host() or self.path!="/command" or not secrets.compare_digest(self.headers.get("X-Command-Token",""),token):
-            self.response(403,'{"error":"Comando nao autorizado"}');return
+        if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
         try:
-            size=int(self.headers.get("Content-Length","0"))
-            if not 0<size<4096:raise ValueError("Comando invalido.")
-            data=json.loads(self.rfile.read(size))
+            n=int(self.headers['Content-Length'])
+            if not 0<n<=4096:raise ValueError('Pedido inválido.')
+            data=json.loads(self.rfile.read(n))
             with lock:
-                if busy:raise ValueError("Processamento em andamento.")
-                action=data["action"];gid=data.get("id")
-                if gid=="random":
-                    if action=="generate":
-                        pool=[g for g in GAMES if not state["games"].get(g["id"],{}).get("state")]
-                        if not pool:raise ValueError("Nenhum jogo pendente no piloto.")
-                        gid=random.choice(pool)["id"]
-                    else:gid=state["selected"]
-                g=game(gid)
-                info=state["games"].setdefault(gid,{})
-                if action in ("generate","alternate"):
-                    if action=="alternate" and not (CACHE/(gid+".mp4")).exists():raise ValueError("Gere o primeiro Short antes.")
-                    state["selected"]=gid;write(STATE,state);busy=True;status="Iniciando..."
-                    threading.Thread(target=render,args=(g,action=="alternate"),daemon=True).start()
-                elif action in ("published","pending"):
-                    state["selected"]=gid;info["state"]="published" if action=="published" else "";write(STATE,state)
-                elif action=="delete_original":
-                    (CACHE/(gid+".mp4")).unlink(missing_ok=True);status="Original excluido."
-                elif action=="delete_short":
-                    name=info.get("file","")
-                    if name and Path(name).name==name and name.startswith(gid+"-") and name.endswith(".mp4"):
-                        (OUT/name).unlink(missing_ok=True);(OUT/(Path(name).stem+".txt")).unlink(missing_ok=True)
-                    info.pop("file",None);write(STATE,state);status="Short excluido. Checklist preservada."
-                else:raise ValueError("Comando desconhecido.")
-            self.response(200,'{"ok":true}')
-        except Exception as e:self.response(400,json.dumps({"error":str(e)}))
+                run(data['action'],data)
+                self.reply(dict(selected=state['selected']))
+        except Exception as e:self.reply(dict(error=str(e)),400)
     def log_message(self,*args):pass
-if __name__=="__main__":
-    print("Benedict Shorts Engine - piloto local",flush=True)
-    print("Pasta sincronizada:",OUT,flush=True)
-    server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
-    import webbrowser
-    webbrowser.open("http://127.0.0.1:8765/")
-    print("Painel: http://127.0.0.1:8765/ . Mantenha esta janela aberta.",flush=True)
-    server.serve_forever()
+
+def update_catalog():
+    if time.time()-CAT.stat().st_mtime<86400:return
+    try:
+        catalog.refresh(CAT)
+        additions=json.loads(CAT.read_text(encoding='utf8'))
+        with lock:
+            known={g['id']:g for g in GAMES}
+            known.update({g['id']:g for g in additions})
+            GAMES[:]=sorted(known.values(),key=lambda g:(g['platform'],g['name']))
+    except Exception as exc:
+        (HOME/'refresh.log').write_text(str(exc),encoding='utf8')
+
+def mobile():
+    ts=Path(os.environ['ProgramFiles'])/'Tailscale/tailscale.exe'
+    while True:
+        try:
+            ip=subprocess.check_output([ts,'ip','-4'],text=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=8).strip()
+            if re.fullmatch(r'100\.\d+\.\d+\.\d+',ip):
+                with ThreadingHTTPServer((ip,8765),Handler) as server:
+                    (HOME/'Celular.url').write_text(f'[InternetShortcut]\nURL=http://{ip}:8765/#{token}\n')
+                    server.serve_forever()
+        except (OSError,subprocess.SubprocessError):pass
+        time.sleep(30)
+
+if __name__=='__main__':
+    with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:
+        threading.Thread(target=update_catalog,daemon=True).start()
+        threading.Thread(target=mobile,daemon=True).start()
+        server.serve_forever()

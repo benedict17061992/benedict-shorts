@@ -1,0 +1,85 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Benedict Shorts</title>
+<style>
+*{box-sizing:border-box}body{margin:32px auto;padding:0 18px;max-width:560px;font:16px system-ui;background:#101418;color:#f3f6fa}h1{letter-spacing:-1.5px}small,summary,#status{color:#94e4cf}button,input,select,pre{display:block;width:100%;font:inherit;background:#202830;color:inherit;border:1px solid #35424d;border-radius:12px;padding:13px;margin:8px 0}button,summary{cursor:pointer}button:disabled{opacity:.45}button:first-of-type#generate{background:#96f1ca;color:#112b24;font-weight:bold}pre{white-space:pre-wrap;font-size:14px}details{margin:18px 0}summary{padding:8px 0}footer{display:flex;gap:8px;color:#ffb4aa}h2{overflow-wrap:anywhere}
+</style>
+<small>BENEDICTPLAYS • 9:16 / 60 FPS</small><h1>Benedict Shorts</h1>
+<p id="status">Conectando…</p>
+<button id="generate" onclick="send('random')">Gerar Shorts</button>
+<details><summary>Listas</summary>
+<select id="platform"><option value="">Todas as plataformas</option></select>
+<input id="search" placeholder="Pesquisar jogo ou ano">
+<select id="filter"><option value="">Todos</option><option>Pendente</option><option>Pronto</option><option>Publicado</option></select>
+<small id="count"></small><select id="list" size="6"></select>
+<button onclick="send('generate')">Gerar seleção</button></details>
+<h2 id="title"></h2><small id="stage"></small>
+<details><summary>Editar dados</summary>
+<label>Jogo<input id="name"></label><label>Ano de lançamento<input id="year" inputmode="numeric"></label>
+<label>Distribuidora<input id="publisher"></label><label>Desenvolvedor<input id="developer"></label>
+<button onclick="send('edit')">Salvar dados</button></details>
+<button id="alternate" onclick="send('alternate')">Trocar trecho</button>
+<pre id="caption"></pre><button onclick="copyText()">Copiar texto</button>
+<button id="mark" onclick="send(current().marked?'undo':'publish')"></button>
+<footer><button onclick="removeFile('original')">Excluir original</button><button onclick="removeFile('delete')">Excluir Shorts</button></footer>
+<script>
+const $=id=>document.getElementById(id), fields=['name','year','publisher','developer']
+const key=location.hash.slice(1)||'LOCAL_KEY'||localStorage.key
+if(key){localStorage.key=key;history.replaceState(null,'','/')}
+let games=[],selected,busy=false,loaded=false
+const current=()=>games.find(g=>g.id===selected)
+const stage=g=>g.done?'Publicado':g.ready?'Pronto':'Pendente'
+async function request(path,data){
+ const r=await fetch(path,{headers:{'X-Key':key},method:data?'POST':'GET',body:JSON.stringify(data)})
+ const j=await r.json()
+ if(!r.ok)throw Error(j.error||'Abra o link privado do notebook.')
+ return j
+}
+function draw(){
+ let g=current();if(!g)return
+ $('title').textContent=g.name
+ $('stage').textContent=g.platform+' • '+stage(g)
+ $('caption').textContent=g.caption
+ fields.forEach(k=>$(k).value=g[k])
+ $('mark').textContent=g.marked?'Desmarcar publicação':g.done?'Publicado em outra entrada':'Marcar como publicado'
+ $('mark').disabled=busy||g.done&&!g.marked
+ $('alternate').disabled=busy||!g.ready||g.done
+}
+function list(){
+ let rows=games.filter(g=>(!$('platform').value||g.platform===$('platform').value)&&(!$('filter').value||stage(g)===$('filter').value)&&(g.name+' '+g.year).toLowerCase().includes($('search').value.toLowerCase()))
+ $('count').textContent=rows.length+' jogos • '+rows.filter(g=>g.done).length+' publicados'
+ $('list').replaceChildren(...rows.map(g=>new Option((g.done?'✓ ':g.ready?'● ':'')+g.platform+' · '+g.name,g.id)))
+ $('list').value=selected
+}
+for(let k of ['search','filter','platform'])$(k).oninput=list
+$('list').onchange=()=>{selected=$('list').value;draw()}
+async function refresh(full=false){
+ try{
+ let j=await request(full||!loaded?'/list':'/status')
+ if(busy&&!j.busy&&!j.games)return refresh(true)
+ $('status').textContent=j.status
+ if(j.games){
+ games=j.games;selected=selected||j.selected
+ if(!loaded)for(let p of new Set(games.map(g=>g.platform)))$('platform').add(new Option(p,p))
+ loaded=true;list()
+ }
+ if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('button').forEach(b=>b.disabled=busy);draw()}
+ }catch(e){$('status').textContent=e.message}
+}
+async function send(action){
+ try{
+ const j=await request('/command',{action,id:selected,...Object.fromEntries(fields.map(k=>[k,$(k).value]))})
+ if(action==='random')selected=j.selected
+ await refresh(true)
+ }catch(e){alert(e.message)}
+}
+function removeFile(a){if(confirm('Excluir '+(a==='original'?'original local':'Short sincronizado')+' de '+current().name+' ('+current().platform+')?'))send(a)}
+async function copyText(){
+ if(!current().year)return alert('Preencha o ano em Editar dados.')
+ let t=current().caption
+ try{await navigator.clipboard.writeText(t)}catch{
+ let el=document.createElement('textarea');el.value=t;document.body.append(el);el.select()
+ if(!document.execCommand('copy'))prompt('Copie o texto',t);el.remove()
+ }
+}
+refresh(true);setInterval(()=>refresh(),2500)
+</script></html>
