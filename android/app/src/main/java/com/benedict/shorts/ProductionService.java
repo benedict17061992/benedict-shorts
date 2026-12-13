@@ -31,6 +31,7 @@ public class ProductionService extends Service {
  private final Handler handler=new Handler(Looper.getMainLooper());
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private Catalog.Game game;
+ private File sourceFile;
  private DownloadManager dm;
  private Transformer transformer;
  private PowerManager.WakeLock wake;
@@ -69,6 +70,16 @@ public class ProductionService extends Service {
   getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(text,progress));
  }
  private void startDownload(){
+  report("Verificando biblioteca própria…",-1);
+  io.execute(()->{try{
+   Uri own=OwnLibrary.find(this,game);File privateCopy=OwnLibrary.copy(this,game);
+   if(own!=null){
+    if(!privateCopy.isFile()||privateCopy.length()<100000||!own.toString().equals(prefs.getString("own-copied:"+game.id(),""))){handler.post(()->report("Importando gameplay próprio…",-1));OwnLibrary.importCopy(this,game,own);}
+    handler.post(()->{if(stopped)return;sourceFile=privateCopy;prefs.edit().putBoolean("source-own:"+game.id(),true).apply();prepareRender();});
+   }else{handler.post(()->{if(stopped)return;sourceFile=Catalog.original(this,game);prefs.edit().putBoolean("source-own:"+game.id(),false).apply();startArchiveDownload();});}
+  }catch(Exception e){handler.post(()->fail(e));}});
+ }
+ private void startArchiveDownload(){
   File file=Catalog.original(this,game);
   id=prefs.getLong("download:"+game.id(),-1);
   if(prefs.getBoolean("ready:"+game.id(),false)&&file.isFile()&&file.length()>100000){prepareRender();return;}
@@ -103,14 +114,14 @@ public class ProductionService extends Service {
   if(stopped||rendering)return;rendering=true;handler.removeCallbacks(poll);report("Preparando capa e trecho…",-1);
   try{foreground(true);}catch(Exception e){fail(e);return;}
   io.execute(()->{try{
-   File source=Catalog.original(this,game);long duration;
+   File source=sourceFile!=null?sourceFile:Catalog.original(this,game);long duration;
    try(MediaMetadataRetriever mmr=new MediaMetadataRetriever()){mmr.setDataSource(source.getAbsolutePath());duration=Long.parseLong(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));}
    if(duration<65000)throw new IOException("Gameplay menor que 65 segundos.");
    long previous=prefs.getLong("last:"+game.id(),-1),start=prefs.getLong("clip:"+game.id(),-1);
    if(start<0||start+65000>duration){long lo=duration>245000?75000:0,hi=Math.max(lo,duration-65000-(duration>245000?100000:0));Random r=new Random();for(int i=0;i<12;i++){start=lo+(long)(r.nextDouble()*(hi-lo));if(Math.abs(start-previous)>=65000||hi-lo<130000)break;}}
    prefs.edit().putLong("clip:"+game.id(),start).apply();
    Bitmap art=cover(game);
-   Bitmap layout=layout(game,art);
+   Bitmap layout=layout(game,art,OwnLibrary.credit(this,game));
    long chosen=start;boolean software=requiresSoftware(source);handler.post(()->{if(!stopped){if(software)exportSoftware(source,chosen,layout);else export(source,chosen,layout);}});
   }catch(Exception e){handler.post(()->fail(e));}});
  }
@@ -128,7 +139,7 @@ public class ProductionService extends Service {
   }
   byte[] bytes=readUrl(url,15*1024*1024);Bitmap b=BitmapFactory.decodeByteArray(bytes,0,bytes.length);if(b==null)throw new IOException("Capa indisponível.");try(FileOutputStream o=new FileOutputStream(saved)){b.compress(Bitmap.CompressFormat.PNG,100,o);}return b;
  }
- static Bitmap layout(Catalog.Game g,Bitmap cover){
+ static Bitmap layout(Catalog.Game g,Bitmap cover,String credit){
   Bitmap b=Bitmap.createBitmap(1080,1920,Bitmap.Config.ARGB_8888);Canvas c=new Canvas(b);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
   p.setShader(new LinearGradient(0,0,0,1920,0xff5b5959,0xff101010,Shader.TileMode.CLAMP));c.drawRect(0,0,1080,1920,p);p.setShader(null);
   p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));c.drawRect(0,492,1080,1100,p);p.setXfermode(null);
@@ -138,7 +149,7 @@ public class ProductionService extends Service {
   float scale=Math.min(324f/cover.getWidth(),458f/cover.getHeight());c.drawBitmap(cover,null,new RectF(60,1128,60+cover.getWidth()*scale,1128+cover.getHeight()*scale),p);
   p.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));p.setTextAlign(Paint.Align.LEFT);
   String[] info={"Release: "+g.year(),"Publisher: "+g.publisher(),"Developer: "+g.developer(),"Platform: "+g.platform()};for(int i=0;i<info.length;i++){p.setTextSize(49);while(p.measureText(info[i])>555&&p.getTextSize()>24)p.setTextSize(p.getTextSize()-1);centerText(c,p,info[i],410,1155+i*110);}
-  p.setTextAlign(Paint.Align.CENTER);p.setTextSize(27);p.setColor(0xffd8d8d8);centerText(c,p,"World of Longplays / "+g.author(),540,1610);return b;
+  p.setTextAlign(Paint.Align.CENTER);p.setTextSize(27);p.setColor(0xffd8d8d8);centerText(c,p,credit,540,1610);return b;
  }
  private static void centerText(Canvas c,Paint p,String s,float x,float y){c.drawText(s,x,y-(p.ascent()+p.descent())/2,p);}
  private void export(File source,long start,Bitmap layout){
