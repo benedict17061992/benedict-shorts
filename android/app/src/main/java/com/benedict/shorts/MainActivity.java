@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(16),dp(16),dp(24));scroll.addView(root);
   scroll.setOnApplyWindowInsetsListener((view,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());view.setPadding(bars.left,bars.top,bars.right,bars.bottom);}return insets;});
   LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header);
-  TextView brand=text("BENEDICT SHORTS",21,Color.WHITE,true);header.addView(brand,new LinearLayout.LayoutParams(0,dp(42),1));header.addView(text("0.1 native",11,muted,false));
+  TextView brand=text("BENEDICT SHORTS",21,Color.WHITE,true);header.addView(brand,new LinearLayout.LayoutParams(0,dp(42),1));header.addView(text("0.2 native",11,muted,false));
   LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(16),dp(16),dp(16));body.setBackground(bg(card,14,0xff373a40));root.addView(body,new LinearLayout.LayoutParams(-1,-2));
   title=text("Pronto para sortear",23,Color.WHITE,true);body.addView(title);
   meta=text("Ordem aleatória · todas as plataformas",14,muted,false);body.addView(meta);
