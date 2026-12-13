@@ -1,0 +1,8 @@
+const CACHE='benedict-background-files-v1';
+const key=(id,kind)=>new URL('__background/'+encodeURIComponent(id)+'/'+kind,self.registration.scope).href;
+self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+async function mark(id,info){const c=await caches.open(CACHE);await c.put(key(id,'status'),new Response(JSON.stringify(info),{headers:{'Content-Type':'application/json'}}));}
+self.addEventListener('backgroundfetchsuccess',e=>e.waitUntil((async()=>{const id=e.registration.id;if(!id.startsWith('benedict-bg-'))return;try{const records=await e.registration.matchAll();if(records.length!==1)throw Error('Resposta inesperada');const r=await records[0].responseReady;const ct=r.headers.get('content-type')||'';if(r.status!==200||/text\/|json/i.test(ct))throw Error('Resposta não é o vídeo completo');const c=await caches.open(CACHE);await c.put(key(id,'file'),r);await mark(id,{state:'success'});}catch(err){await mark(id,{state:'failure',reason:err.message}).catch(()=>{});}})()));
+for(const event of ['backgroundfetchfailure','backgroundfetchabort'])self.addEventListener(event,e=>e.waitUntil(mark(e.registration.id,{state:'failure',reason:e.registration.failureReason||event}).catch(()=>{})));
+self.addEventListener('backgroundfetchclick',e=>e.waitUntil((async()=>{const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});const app=clients.find(c=>c.url.startsWith(self.registration.scope));if(app){await app.focus();}else await self.clients.openWindow(self.registration.scope);})()));
