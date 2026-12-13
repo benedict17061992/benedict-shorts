@@ -6,7 +6,7 @@ on:
       - 'android/**'
       - '.github/workflows/android.yml'
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: benedict-android-build
   cancel-in-progress: true
@@ -36,8 +36,50 @@ jobs:
         run: bash android/build-ffmpeg.sh
       - name: Compile APK
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Upload APK
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.BENEDICT_SIGNING_KEY != '' }}
+        run: |
+          if [ "$HAS_SIGNING_KEY" = true ]; then
+            gradle --no-daemon :app:assembleRelease
+          else
+            gradle --no-daemon :app:assembleDebug
+          fi
+      - name: Sign permanent release APK
+        id: signing
+        env:
+          BENEDICT_SIGNING_KEY: ${{ secrets.BENEDICT_SIGNING_KEY }}
+        shell: bash
+        run: |
+          if [ -z "$BENEDICT_SIGNING_KEY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Permanent signing secret is not configured; building a test APK only."
+            exit 0
+          fi
+          python3 android/sign-release.py
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish verified Android update
+        if: ${{ steps.signing.outputs.ready == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          VERSION=$(python3 -c 'import json; print(json.load(open("android/release/update.json"))["versionCode"])')
+          TAG="android-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::Version already published. Increase versionCode before publishing another update."
+          else
+            tar -czf android/release/Benedict-FFmpeg-Sources.tar.gz -C android third-party-sources THIRD-PARTY.md build-ffmpeg.sh app/src/main/assets/licenses
+            gh release create "$TAG" android/release/BenedictShorts.apk android/release/update.json android/release/Benedict-FFmpeg-Sources.tar.gz --target "$GITHUB_SHA" --title "Benedict Shorts Android $VERSION" --notes "Signed Android update. Includes corresponding source and licenses for the software renderer." --latest
+          fi
+      - name: Upload signed APK
+        if: ${{ steps.signing.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Benedict-Shorts-Signed
+          path: android/release/BenedictShorts.apk
+          if-no-files-found: error
+      - name: Upload APK (unsigned-key test only)
+        if: ${{ steps.signing.outputs.ready != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: Benedict-Shorts-Android
