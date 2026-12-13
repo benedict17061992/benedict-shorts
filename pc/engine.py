@@ -56,7 +56,7 @@ def source(g,alternate):
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):
-    return f"{g['name']} - {g['platform']} - {g['year'] or '[confirmar ano]'}\n\n#{g['tag']} #Gameplay #Shorts #BenedictPlays\n\nCréditos: BenedictPlays"
+    return f"{g['name']} - {g['platform']} - {g['year'] or '[confirmar ano]'}\n\n#{g['tag']} #Gameplay\n\nCréditos: BenedictPlays"
 
 def render(g,alternate,keep_start=False):
     global busy
