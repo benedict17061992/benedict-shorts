@@ -19,6 +19,7 @@ import java.util.*;
 public class MainActivity extends Activity {
  private final Handler handler=new Handler(Looper.getMainLooper());
  private SharedPreferences prefs;
+ private AppUpdater updater;
  private TextView title,meta,status,caption;
  private Button generate,change,lists,copy,deleteOriginal,deleteShort,play;
  private LinearLayout options;
@@ -34,7 +35,7 @@ public class MainActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(16),dp(16),dp(24));scroll.addView(root);
   scroll.setOnApplyWindowInsetsListener((view,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());view.setPadding(bars.left,bars.top,bars.right,bars.bottom);}return insets;});
   LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header);
-  TextView brand=text("BENEDICT SHORTS",21,Color.WHITE,true);header.addView(brand,new LinearLayout.LayoutParams(0,dp(42),1));header.addView(text("0.2 native",11,muted,false));
+  TextView brand=text("BENEDICT SHORTS",21,Color.WHITE,true);header.addView(brand,new LinearLayout.LayoutParams(0,dp(42),1));header.addView(text("0.3 native",11,muted,false));
   LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(16),dp(16),dp(16));body.setBackground(bg(card,14,0xff373a40));root.addView(body,new LinearLayout.LayoutParams(-1,-2));
   title=text("Pronto para sortear",23,Color.WHITE,true);body.addView(title);
   meta=text("Ordem aleatória · todas as plataformas",14,muted,false);body.addView(meta);
@@ -52,6 +53,8 @@ public class MainActivity extends Activity {
   options.addView(text("Os gameplays ficam na pasta privada do app. Os Shorts são salvos na galeria. Não é preciso autorizar uma pasta.",13,muted,false));
   button(options,"Notificações",false,()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},42);else Toast.makeText(this,"Notificações já autorizadas.",Toast.LENGTH_SHORT).show();});
   button(options,"Configurações de bateria",false,()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){Toast.makeText(this,"Abra Configurações > Aplicativos.",Toast.LENGTH_SHORT).show();}});
+  updater=new AppUpdater(this);
+  button(options,"Verificar atualização",false,()->updater.checkNow());
   setContentView(scroll);
   current=Catalog.get(prefs.getString("selected",""));refresh();
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!prefs.getBoolean("asked-notifications",false)){prefs.edit().putBoolean("asked-notifications",true).apply();requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},42);}
@@ -96,6 +99,7 @@ public class MainActivity extends Activity {
   }).show();
  }
  private void openShort(){if(current==null)return;String u=prefs.getString("short:"+current.id(),"");if(u.isEmpty())return;try{startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u),"video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}catch(Exception e){Toast.makeText(this,"Abra a Galeria > Benedict Shorts.",Toast.LENGTH_SHORT).show();}}
- @Override protected void onResume(){super.onResume();handler.removeCallbacks(tick);handler.post(tick);}
- @Override protected void onPause(){handler.removeCallbacks(tick);super.onPause();}
+ @Override protected void onResume(){super.onResume();handler.removeCallbacks(tick);handler.post(tick);if(updater!=null)updater.resume();}
+ @Override protected void onPause(){handler.removeCallbacks(tick);if(updater!=null)updater.pause();super.onPause();}
+ @Override protected void onDestroy(){if(updater!=null)updater.close();super.onDestroy();}
 }
