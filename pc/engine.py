@@ -1,4 +1,4 @@
-import catalog, re, hmac
+import gzip, catalog, re, hmac
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +18,8 @@ def write(p,value):
     tmp=p.with_suffix(".tmp")
     tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
     tmp.replace(p)
+WIKI=read(HOME/'wikipedia.json',[])
+GAMES=catalog.merge(GAMES,WIKI)
 config=read(CONF,{})
 OUT=Path(config["output"])
 FF=shutil.which("ffmpeg");PROBE=shutil.which("ffprobe")
@@ -108,23 +110,26 @@ def details(g):
     return {**g,**state.get('metadata',{}).get(g['id'],{})}
 
 def pair(g):
-    return g['platform'],catalog.normalize(details(g)['name'])
+    return g['platform'],catalog.identity(details(g)['name'])
 
 def published():
-    return {pair(g) for g in GAMES if state['games'].get(g['id'],{}).get('state')=='published'}
+    return {(v['platform'],v['identity']) for v in state['games'].values()
+            if v.get('state')=='published' and 'identity' in v} | {
+            pair(g) for g in GAMES if state['games'].get(g['id'],{}).get('state')=='published'}
 
 def run(action,data):
     global busy
     if busy:raise ValueError('Aguarde o processamento.')
-    used=published()
+    used=published() if action in ('generate','alternate','random') else set()
     if action=='random':
-        pool=[g for g in GAMES if pair(g) not in used and not state['games'].get(g['id'],{}).get('file')]
+        pool=[g for g in GAMES if g['videos'] and pair(g) not in used and not state['games'].get(g['id'],{}).get('file')]
         if not pool:raise ValueError('Todos os jogos estão prontos ou publicados.')
         g=random.choice(pool)
     else:g=game(data['id'])
     k=g['id']
     info=state['games'].setdefault(k,{})
     if action in ('random','generate','alternate'):
+        if not g['videos']:raise ValueError('Sem gameplay do canal nesta plataforma.')
         if pair(g) in used:raise ValueError('Jogo já publicado nesta plataforma.')
         if action=='alternate' and not info.get('file'):raise ValueError('Gere o Short primeiro.')
         if action=='generate' and info.get('file'):raise ValueError('Use Trocar trecho.')
@@ -142,8 +147,15 @@ def run(action,data):
         info.pop('file',None)
         if info.get('state')!='published':info.clear()
         log('Short excluído.')
-    elif action=='publish':info['state']='published'
-    elif action=='undo':info['state']='generated' if info.get('file') else ''
+    elif action=='publish':
+        info.update(state='published',platform=g['platform'],identity=pair(g)[1])
+        log('Concluído • '+details(g)['name'])
+    elif action=='undo':
+        ids={item['id'] for item in GAMES if pair(item)==pair(g)}
+        for key,record in state['games'].items():
+            if key in ids or (record.get('platform'),record.get('identity'))==pair(g):
+                record['state']='generated' if record.get('file') else ''
+        log('Marcação removida.')
     elif action=='edit':
         values={key:data[key].strip()[:120] for key in ('name','year','publisher','developer')}
         if not catalog.normalize(values['name']) or not re.fullmatch('[0-9]{4}',values['year']):raise ValueError('Confira nome e ano.')
@@ -158,7 +170,7 @@ def snapshot():
     for item in GAMES:
         g=details(item)
         info=state['games'].get(g['id'],{})
-        rows.append(dict(id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],caption=caption(g),done=pair(g) in used,marked=info.get('state')=='published',ready=bool(info.get('file'))))
+        rows.append(dict(id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g) if g['videos'] else '',done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
     return rows
 
 KEY=HOME/'panel.key'
@@ -172,6 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type',('text/html' if html else 'application/json')+'; charset=utf-8')
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
+        if len(body)>50000 and 'gzip' in self.headers.get('Accept-Encoding',''):
+            body=gzip.compress(body,compresslevel=2)
+            self.send_header('Content-Encoding','gzip')
         self.send_header('Content-Length',str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -184,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             result=dict(status=status,busy=busy,selected=state['selected'])
             if self.path=='/list':result['games']=snapshot()
-            self.reply(result)
+        self.reply(result)
 
     def do_POST(self):
         if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
@@ -204,9 +219,9 @@ def update_catalog():
         catalog.refresh(CAT)
         additions=json.loads(CAT.read_text(encoding='utf8'))
         with lock:
-            known={g['id']:g for g in GAMES}
+            known={g['id']:g for g in GAMES if g['videos']}
             known.update({g['id']:g for g in additions})
-            GAMES[:]=sorted(known.values(),key=lambda g:(g['platform'],g['name']))
+            GAMES[:]=catalog.merge(known.values(),WIKI)
     except Exception as exc:
         (HOME/'refresh.log').write_text(str(exc),encoding='utf8')
 

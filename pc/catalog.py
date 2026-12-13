@@ -32,3 +32,28 @@ def refresh(target):
     tmp=target.with_suffix('.tmp')
     tmp.write_text(json.dumps(parse(lines)),encoding='utf8')
     tmp.replace(target)
+
+def identity(name):
+    n=unicodedata.normalize('NFKD',name.casefold())
+    for i,roman in enumerate(('ii','iii','iv','v','vi','vii','viii','ix','x'),2):
+        if n.endswith(' '+roman):n=n[:-len(roman)]+str(i)
+    n=re.sub(r'^gta\b','grand theft auto',n)
+    n=re.sub(r'^grand theft auto (?:iv|4)\b','grand theft auto 4',n)
+    n=re.sub(r'^grand theft auto (?:v|5)\b','grand theft auto 5',n)
+    return ''.join(c for c in n if c.isalnum()) or name
+
+def merge(videos,records):
+    result={g['id']:dict(g) for g in videos}
+    pairs={(g['platform'],identity(g['name'])):g for g in result.values()}
+    for platform,page,name,year,publisher,developer in records:
+        pair=(platform,identity(name))
+        if pair not in pairs:
+            key='w'+hashlib.sha256('|'.join(pair).encode()).hexdigest()[:16]
+            pairs[pair]=result[key]=dict(id=key,name=name,platform=platform,
+                tag=platform.replace(' ',''),videos=[],cover='')
+        g=pairs[pair]
+        if 'wiki' in g:continue
+        g['wiki']=page
+        for k,v in [('year',year),('publisher',publisher),('developer',developer)]:
+            if not g.get(k):g[k]=v
+    return sorted(result.values(),key=lambda g:(g['platform'],identity(g['name'])))

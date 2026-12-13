@@ -6,13 +6,17 @@
 <small>BENEDICTPLAYS • 9:16 / 60 FPS</small><h1>Benedict Shorts</h1>
 <p id="status">Conectando…</p>
 <button id="generate" onclick="send('random')">Gerar Shorts</button>
-<details><summary>Listas</summary>
+<details><summary>Listas</summary><p>▶ Com gameplay · ● Pronto · ✓ Concluído</p>
 <select id="platform"><option value="">Todas as plataformas</option></select>
+<select id="source"><option value="">Com e sem gameplay</option><option value="yes">Com gameplay no canal</option><option value="no">Sem gameplay identificado</option></select>
 <input id="search" placeholder="Pesquisar jogo ou ano">
-<select id="filter"><option value="">Todos</option><option>Pendente</option><option>Pronto</option><option>Publicado</option></select>
-<small id="count"></small><select id="list" size="6"></select>
-<button onclick="send('generate')">Gerar seleção</button></details>
+<select id="filter"><option value="">Todos</option><option>Pendente</option><option>Pronto</option><option>Concluído</option></select>
+<div id="totals"></div><progress id="progress" style="width:100%;accent-color:#96f1ca"></progress>
+<small id="count"></small><select id="list" size="7"></select>
+<div style="display:flex;gap:8px"><button id="prev" onclick="list(page-1)">Anterior</button><button id="next" onclick="list(page+1)">Próxima</button></div>
+<button id="manual" onclick="send('generate')">Gerar seleção</button></details>
 <h2 id="title"></h2><small id="stage"></small>
+<p><a id="wiki" target="_blank" rel="noopener" style="color:#94e4cf">Fonte · Wikipédia</a></p>
 <details><summary>Editar dados</summary>
 <label>Jogo<input id="name"></label><label>Ano de lançamento<input id="year" inputmode="numeric"></label>
 <label>Distribuidora<input id="publisher"></label><label>Desenvolvedor<input id="developer"></label>
@@ -27,7 +31,7 @@ const key=location.hash.slice(1)||'LOCAL_KEY'||localStorage.key
 if(key){localStorage.key=key;history.replaceState(null,'','/')}
 let games=[],selected,busy=false,loaded=false
 const current=()=>games.find(g=>g.id===selected)
-const stage=g=>g.done?'Publicado':g.ready?'Pronto':'Pendente'
+const stage=g=>g.done?'Concluído':g.ready?'Pronto':'Pendente'
 async function request(path,data){
  const r=await fetch(path,{headers:{'X-Key':key},method:data?'POST':'GET',body:JSON.stringify(data)})
  const j=await r.json()
@@ -37,20 +41,40 @@ async function request(path,data){
 function draw(){
  let g=current();if(!g)return
  $('title').textContent=g.name
- $('stage').textContent=g.platform+' • '+stage(g)
+ $('stage').textContent=[g.platform,g.year,stage(g),g.video?'Com gameplay':'Sem gameplay identificado'].filter(Boolean).join(' • ')
+ $('wiki').hidden=!g.wiki
+ $('wiki').href='https://en.wikipedia.org/wiki/'+encodeURIComponent(g.wiki)
+ $('manual').disabled=busy||!g.video||g.done||g.ready
+ $('manual').textContent='Gerar · '+g.name
+ $('caption').hidden=!g.video
+ $('caption').nextElementSibling.hidden=!g.video
+ document.querySelector('footer').hidden=!g.video
+ document.querySelector('footer').style.display=g.video?'flex':'none'
  $('caption').textContent=g.caption
  fields.forEach(k=>$(k).value=g[k])
- $('mark').textContent=g.marked?'Desmarcar publicação':g.done?'Publicado em outra entrada':'Marcar como publicado'
- $('mark').disabled=busy||g.done&&!g.marked
+ $('mark').textContent=g.done?'Desfazer conclusão':'Marcar como concluído'
+ $('mark').disabled=busy
  $('alternate').disabled=busy||!g.ready||g.done
 }
-function list(){
- let rows=games.filter(g=>(!$('platform').value||g.platform===$('platform').value)&&(!$('filter').value||stage(g)===$('filter').value)&&(g.name+' '+g.year).toLowerCase().includes($('search').value.toLowerCase()))
- $('count').textContent=rows.length+' jogos • '+rows.filter(g=>g.done).length+' publicados'
- $('list').replaceChildren(...rows.map(g=>new Option((g.done?'✓ ':g.ready?'● ':'')+g.platform+' · '+g.name,g.id)))
+let page=0
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+function list(n=0,keep=false){
+ const query=norm($('search').value)
+ const all=games.filter(g=>(!$('platform').value||g.platform===$('platform').value)&&(!$('source').value||g.video===($('source').value==='yes'))&&norm(g.name+' '+g.year).includes(query))
+ const rows=all.filter(g=>!$('filter').value||stage(g)===$('filter').value)
+ const done=all.filter(g=>g.done).length,ready=all.filter(g=>g.ready&&!g.done).length
+ $('totals').textContent=(all.length-done-ready)+' pendentes · '+ready+' prontos · '+done+' concluídos'
+ $('progress').max=all.length||1;$('progress').value=done
+ page=Math.max(0,Math.min(n,Math.ceil(rows.length/100)-1))
+ const first=page*100, visible=rows.slice(first,first+100)
+ $('count').textContent=rows.length?(first+1)+'–'+(first+visible.length)+' de '+rows.length+' jogos':'Nenhum jogo encontrado'
+ $('prev').disabled=!page;$('next').disabled=first+100>=rows.length
+ $('list').replaceChildren(...visible.map(g=>new Option((g.done?'✓ ':g.ready?'● ':g.video?'▶ ':'')+g.platform+' · '+g.name+(g.year?' ('+g.year+')':''),g.id)))
+ if(!keep&&visible.length&&!visible.some(g=>g.id===selected)){selected=visible[0].id;draw()}
  $('list').value=selected
+ $('manual').hidden=!visible.some(g=>g.id===selected)
 }
-for(let k of ['search','filter','platform'])$(k).oninput=list
+for(let k of ['search','filter','platform','source'])$(k).oninput=()=>list()
 $('list').onchange=()=>{selected=$('list').value;draw()}
 async function refresh(full=false){
  try{
@@ -60,9 +84,9 @@ async function refresh(full=false){
  if(j.games){
  games=j.games;selected=selected||j.selected
  if(!loaded)for(let p of new Set(games.map(g=>g.platform)))$('platform').add(new Option(p,p))
- loaded=true;list()
+ loaded=true;list(page,true)
  }
- if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('button').forEach(b=>b.disabled=busy);draw()}
+ if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('button:not(#next):not(#prev)').forEach(b=>b.disabled=busy);draw()}
  }catch(e){$('status').textContent=e.message}
 }
 async function send(action){
