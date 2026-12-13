@@ -60,6 +60,6 @@ final class OwnLibrary {
  }
  static String credit(Context c,Catalog.Game g){return Catalog.prefs(c).getBoolean("source-own:"+g.id(),false)?"BenedictPlays":"World of Longplays / "+g.author();}
  static String caption(Context c,Catalog.Game g){
-  return g.name()+" - "+g.platform()+" - "+g.year()+"\n\n#"+g.tag()+" #Gameplay\n\nCredits: "+credit(c,g)+(Catalog.prefs(c).getBoolean("source-own:"+g.id(),false)?"\nhttps://www.youtube.com/@BenedictPlays":"\nhttps://longplays.org/");
+  return g.name()+" - "+g.platform()+" - "+g.year()+"\n\n#"+g.tag()+" #Gameplay\n\nCredits: "+credit(c,g)+(Catalog.prefs(c).getBoolean("source-own:"+g.id(),false)?"":"\nhttps://longplays.org/");
  }
 }
