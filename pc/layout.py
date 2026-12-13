@@ -29,8 +29,11 @@ def background(game, cover, target):
         title = face(size,True)
         rows = lines(game['name'].upper(),title,920)
         if len(rows)*(size+10)<=260:break
-    for i,row in enumerate(rows):
-        draw.text((540,300+(i-(len(rows)-1)/2)*(size+10)),row,font=title,anchor='mm')
+    # Keep the last visible line 32 px above the gameplay, even for multiline titles.
+    bottom = 492 - 32
+    for row in reversed(rows):
+        draw.text((540, bottom), row, font=title, anchor='mb')
+        bottom -= size + 10
 
     art = None
     if cover:
