@@ -137,7 +137,10 @@ PAGE="""<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport 
 class Handler(BaseHTTPRequestHandler):
     def response(self,status,body,typ="application/json; charset=utf-8"):
         raw=body.encode("utf-8");self.send_response(status);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.send_header("X-Frame-Options","DENY");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(raw)
+    def trusted_host(self):
+        return self.headers.get('Host','').lower() in ('127.0.0.1:8765','localhost:8765')
     def do_GET(self):
+        if not self.trusted_host():self.response(403,'{"error":"Host nao autorizado"}');return
         path=urlparse(self.path).path
         if path=="/":self.response(200,PAGE.replace("__TOKEN__",token),"text/html; charset=utf-8")
         elif path=="/state":
@@ -146,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         else:self.response(404,'{"error":"Not found"}')
     def do_POST(self):
         global busy,status
-        if self.path!="/command" or not secrets.compare_digest(self.headers.get("X-Command-Token",""),token):
+        if not self.trusted_host() or self.path!="/command" or not secrets.compare_digest(self.headers.get("X-Command-Token",""),token):
             self.response(403,'{"error":"Comando nao autorizado"}');return
         try:
             size=int(self.headers.get("Content-Length","0"))
