@@ -6,11 +6,14 @@ import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.graphics.*;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
 import androidx.media3.common.*;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.common.util.Clock;
 import androidx.media3.effect.*;
 import androidx.media3.effect.Presentation;
 import androidx.media3.transformer.*;
@@ -31,7 +34,9 @@ public class ProductionService extends Service {
  private DownloadManager dm;
  private Transformer transformer;
  private PowerManager.WakeLock wake;
- private boolean stopped,rendering;
+ private volatile boolean stopped;
+ private boolean rendering,softwareStarted;
+ private volatile java.lang.Process softwareProcess;
  private long id=-1;
  private int lastProgress=-1;
  private String lastStatus="";
@@ -106,7 +111,7 @@ public class ProductionService extends Service {
    prefs.edit().putLong("clip:"+game.id(),start).apply();
    Bitmap art=cover(game);
    Bitmap layout=layout(game,art);
-   long chosen=start;handler.post(()->{if(!stopped)export(source,chosen,layout);});
+   long chosen=start;boolean software=requiresSoftware(source);handler.post(()->{if(!stopped){if(software)exportSoftware(source,chosen,layout);else export(source,chosen,layout);}});
   }catch(Exception e){handler.post(()->fail(e));}});
  }
  private byte[] readUrl(String url,int max)throws IOException{
@@ -143,12 +148,51 @@ public class ProductionService extends Service {
    MatrixTransformation move=timeUs->{Matrix m=new Matrix();m.setTranslate(0f,2f*(960f-796f)/1920f);return m;};
    List<Effect> video=Arrays.asList(Presentation.createForWidthAndHeight(1080,608,Presentation.LAYOUT_SCALE_TO_FIT),Presentation.createForWidthAndHeight(1080,1920,Presentation.LAYOUT_SCALE_TO_FIT),move,new OverlayEffect(Collections.singletonList(BitmapOverlay.createStaticBitmapOverlay(layout))));
    EditedMediaItem edited=new EditedMediaItem.Builder(item).setEffects(new Effects(Collections.emptyList(),video)).build();
-   transformer=new Transformer.Builder(this).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(new Transformer.Listener(){
+   transformer=new Transformer.Builder(this).setAssetLoaderFactory(new DefaultAssetLoaderFactory(this,new DefaultDecoderFactory.Builder(this).setEnableDecoderFallback(true).build(),Clock.DEFAULT)).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(new Transformer.Listener(){
     @Override public void onCompleted(Composition composition,ExportResult result){handler.removeCallbacks(renderPoll);report("Salvando na galeria…",-1);io.execute(()->saveGallery(out,start));}
-    @Override public void onError(Composition composition,ExportResult result,ExportException error){handler.removeCallbacks(renderPoll);fail(error);}
+    @Override public void onError(Composition composition,ExportResult result,ExportException error){handler.removeCallbacks(renderPoll);transformer=null;android.util.Log.w("BenedictShorts","Hardware render failed; switching to software",error);if(!stopped)exportSoftware(source,start,layout);}
    }).build();
    transformer.start(edited,out.getAbsolutePath());handler.post(renderPoll);
-  }catch(Exception e){fail(e);}
+  }catch(Exception e){handler.removeCallbacks(renderPoll);if(transformer!=null)try{transformer.cancel();}catch(Exception ignored){}transformer=null;android.util.Log.w("BenedictShorts","Hardware render unavailable",e);if(!stopped)exportSoftware(source,start,layout);}
+ }
+ private boolean requiresSoftware(File file){
+  MediaExtractor extractor=new MediaExtractor();
+  try{
+   extractor.setDataSource(file.getAbsolutePath());
+   for(int i=0;i<extractor.getTrackCount();i++){
+    MediaFormat format=extractor.getTrackFormat(i);
+    if(!"video/avc".equals(format.getString(MediaFormat.KEY_MIME)))continue;
+    if(format.containsKey(MediaFormat.KEY_PROFILE)){
+     int p=format.getInteger(MediaFormat.KEY_PROFILE);
+     if(p==16||p==32||p==64)return true; // AVC High 10/422/444.
+    }
+    java.nio.ByteBuffer csd=format.getByteBuffer("csd-0");
+    if(csd!=null){java.nio.ByteBuffer b=csd.duplicate();for(int j=b.position();j+4<b.limit();j++){if(b.get(j)==0&&b.get(j+1)==0&&b.get(j+2)==1&&(b.get(j+3)&31)==7){int p=b.get(j+4)&255;if(p==110||p==122||p==244)return true;}}}
+   }
+  }catch(Exception e){android.util.Log.w("BenedictShorts","Profile probe unavailable",e);}finally{extractor.release();}
+  return false;
+ }
+ private void exportSoftware(File source,long start,Bitmap layout){
+  if(stopped||softwareStarted)return;
+  softwareStarted=true;
+  handler.removeCallbacks(renderPoll);report("Renderizando em modo compatível…",0);
+  io.execute(()->{
+   File overlay=new File(getCacheDir(),game.id()+"-overlay.png"),out=Catalog.temp(this,game);
+   try{
+    File binary=new File(getApplicationInfo().nativeLibraryDir,"libbenedict_ffmpeg.so");
+    if(!binary.isFile())throw new IOException("Renderizador compatível não está instalado.");
+    if(out.exists()&&!out.delete())throw new IOException("Não foi possível limpar a renderização anterior.");
+    try(FileOutputStream os=new FileOutputStream(overlay)){if(!layout.compress(Bitmap.CompressFormat.PNG,100,os))throw new IOException("Não foi possível preparar o layout.");}
+    String filter="[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,pad=1080:1920:0:492:black[game];[game][1:v]overlay=0:0:format=yuv420:repeatlast=1,format=yuv420p[out]";
+    List<String> args=new ArrayList<>(Arrays.asList(binary.getAbsolutePath(),"-hide_banner","-nostdin","-loglevel","warning","-y","-ss",String.format(Locale.US,"%.3f",start/1000d),"-threads","4","-i",source.getAbsolutePath(),"-i",overlay.getAbsolutePath(),"-filter_complex_threads","2","-filter_complex",filter,"-map","[out]","-map","0:a:0?","-t","65","-c:v","libx264","-preset","ultrafast","-crf","20","-threads","4","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-progress","pipe:1","-nostats",out.getAbsolutePath()));
+    java.lang.Process p=new ProcessBuilder(args).redirectErrorStream(true).start();softwareProcess=p;String last="";
+    try(BufferedReader br=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=br.readLine())!=null){if(stopped){p.destroy();return;}if(line.startsWith("out_time_us=")){try{int n=(int)Math.max(0,Math.min(99,Long.parseLong(line.substring(12))*100/65000000L));handler.post(()->report("Renderizando em modo compatível: "+n+"%",n));}catch(NumberFormatException ignored){}}else if(!line.contains("=")){last=line;android.util.Log.d("BenedictFFmpeg",line);}}}
+    int result=p.waitFor();softwareProcess=null;
+    if(stopped)return;
+    if(result!=0||!out.isFile()||out.length()<100000)throw new IOException("Conversão de vídeo falhou ("+result+"). "+last);
+    handler.post(()->report("Salvando na galeria…",-1));saveGallery(out,start);
+   }catch(Exception e){if(!stopped)handler.post(()->fail(e));}finally{softwareProcess=null;overlay.delete();}
+  });
  }
  private void saveGallery(File out,long start){
   Uri uri=null;try{
@@ -162,7 +206,7 @@ public class ProductionService extends Service {
    out.delete();handler.post(()->finish("Short salvo na galeria."));
   }catch(Exception e){if(uri!=null)try{getContentResolver().delete(uri,null,null);}catch(Exception ignored){}handler.post(()->fail(e));}
  }
- private void fail(Exception e){finish("Erro: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()));}
+ private void fail(Exception e){android.util.Log.e("BenedictShorts","Production error",e);String m=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();if(m.length()>180)m=m.substring(0,177)+"…";finish("Erro: "+m);}
  private void finish(String s){if(stopped)return;prefs.edit().putString("status",s).putInt("progress",-1).apply();stopped=true;running=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
- @Override public void onDestroy(){stopped=true;running=false;handler.removeCallbacksAndMessages(null);if(transformer!=null)try{transformer.cancel();}catch(Exception ignored){}io.shutdownNow();if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
+ @Override public void onDestroy(){stopped=true;running=false;handler.removeCallbacksAndMessages(null);if(transformer!=null)try{transformer.cancel();}catch(Exception ignored){}if(softwareProcess!=null)softwareProcess.destroy();io.shutdownNow();if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
 }
