@@ -82,7 +82,7 @@ def source(g,alternate):
 
 def caption(g):
     title = ' - '.join(filter(None, (g['name'], g['platform'], g['year'])))
-    return f"{title}\n\n#{g['tag']} #Gameplay"
+    return f"{title}\n\n#{g['tag']} #Gameplay "
 
 def short_name(g):
     def clean(text):

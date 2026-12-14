@@ -31,8 +31,8 @@ class ShortsTests(unittest.TestCase):
         self.g = self.e.game('0')
 
     def test_text(self):
-        self.assertEqual(self.e.caption(self.g), 'Example - PS1 - 1995\n\n#PS1 #Gameplay')
-        self.assertEqual(self.e.caption(dict(self.g,year='')), 'Example - PS1\n\n#PS1 #Gameplay')
+        self.assertEqual(self.e.caption(self.g), 'Example - PS1 - 1995\n\n#PS1 #Gameplay ')
+        self.assertEqual(self.e.caption(dict(self.g,year='')), 'Example - PS1\n\n#PS1 #Gameplay ')
 
     def test_status_and_backup(self):
         e = self.e
