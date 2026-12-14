@@ -16,10 +16,10 @@
 <label>Distribuidora<input id="publisher"></label><label>Desenvolvedor<input id="developer"></label>
 <button onclick="send('edit')">Salvar dados</button></details>
 
-<small>Texto para publicação</small><pre id="caption"></pre><button id="copy" onclick="copyText()">Copiar texto</button>
+<small>Texto para publicação</small><p id="yearNote" hidden>Ano não identificado. Você pode preencher em Editar dados.</p><pre id="caption"></pre><button id="copy" onclick="copyText()">Copiar texto</button>
 <button id="mark" onclick="send(current().marked?'undo':'publish')"></button>
-<button id="alternate" onclick="send('alternate')">Trocar trecho</button><button id="manual" onclick="send('generate')">Gerar seleção</button><footer><button onclick="removeFile('original')">Excluir original</button><button onclick="removeFile('delete')">Excluir Shorts</button></footer>
-</div><section id="lists"><h2>Listas</h2><p>▶ Com gameplay · ● Pronto · ✓ Concluído</p>
+<button id="alternate" onclick="send('alternate')">Trocar trecho</button><button id="manual" onclick="send('generate')">Gerar seleção</button><footer><button id="original" onclick="removeFile('original')">Excluir original</button><button id="delete" onclick="removeFile('delete')">Excluir Shorts</button></footer>
+</div><section id="lists"><h2>Listas</h2><p>Escolha um jogo para ver o texto e atualizar o checklist.</p>
 <select id="platform"><option value="">Todas as plataformas</option></select>
 <select id="source"><option value="">Com e sem gameplay</option><option value="yes">Com gameplay no canal</option><option value="no">Sem gameplay identificado</option></select>
 <input id="search" placeholder="Pesquisar jogo ou ano">
@@ -38,12 +38,13 @@ try{
   if(location.hash)history.replaceState(null,'','/')
  }
 }catch{}
-let games=[],selected,busy=false,loaded=false
+let games=[],selected,lastSelected,busy=false,loaded=false,revision='',inFlight=0
 const current=()=>games.find(g=>g.id===selected)
 const stage=g=>g.done?'Concluído':g.ready?'Pronto':'Pendente'
 async function request(path,data){
  const r=await fetch(path,{headers:{'X-Key':key},method:data?'POST':'GET',body:JSON.stringify(data)})
  const j=await r.json()
+ if(r.status===409)await refresh(true)
  if(!r.ok)throw Error(j.error||'Acesso expirado. Escaneie o QR Code do notebook novamente.')
  return j
 }
@@ -61,11 +62,14 @@ function draw(){
  document.querySelector('footer').hidden=!g.video
  document.querySelector('footer').style.display=g.video?'flex':'none'
  $('caption').textContent=g.caption
+ $('yearNote').hidden=!!g.year
  $('copy').textContent='Copiar texto'
  fields.forEach(k=>$(k).value=g[k])
  $('mark').textContent=g.done?'Desfazer conclusão':'Marcar como concluído'
  $('mark').disabled=busy
  $('alternate').disabled=busy||!g.ready||g.done
+ $('original').disabled=busy||!g.original
+ $('delete').disabled=busy||!g.ready
 }
 let page=0
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
@@ -103,27 +107,37 @@ function showStage(value){
 }
 for(let k of ['search','filter','platform','source'])$(k).oninput=()=>list()
 async function refresh(full=false){
+ const ticket=++inFlight
  try{
  let j=await request(full||!loaded?'/list':'/status')
- if(busy&&!j.busy&&!j.games)return refresh(true)
+ if(ticket!==inFlight)return
+ if(!j.games&&(revision!==j.revision||busy&&!j.busy))return refresh(true)
  $('status').textContent=j.status
  if(j.games){
+ if(loaded&&j.selected!==lastSelected)selected=j.selected
+ lastSelected=j.selected
+ revision=j.revision
  games=j.games;selected=selected||j.selected
  if(!current())selected=j.selected
  const done=games.filter(g=>g.done).length, ready=games.filter(g=>g.ready&&!g.done).length
  $('done').textContent=done;$('ready').textContent=ready;$('pending').textContent=games.length-done-ready
- if(!loaded)for(let p of new Set(games.map(g=>g.platform)))$('platform').add(new Option(p,p))
+ const platform=$('platform').value
+ $('platform').replaceChildren(new Option('Todas as plataformas',''))
+ for(let p of new Set(games.map(g=>g.platform)))$('platform').add(new Option(p,p))
+ $('platform').value=platform
  loaded=true;list(page,true)
  }
  if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('button:not(#next):not(#prev)').forEach(b=>b.disabled=busy);draw()}
  }catch(e){$('status').textContent=e.message}
 }
 async function send(action){
+ if(!loaded||busy||sending)return
+ sending=true
  try{
- const j=await request('/command',{action,id:selected,...Object.fromEntries(fields.map(k=>[k,$(k).value]))})
+ const j=await request('/command',{action,revision,id:selected,...Object.fromEntries(fields.map(k=>[k,$(k).value]))})
  if(action==='random')selected=j.selected
  await refresh(true)
- }catch(e){alert(e.message)}
+ }catch(e){alert(e.message)}finally{sending=false}
 }
 function removeFile(a){if(confirm('Excluir '+(a==='original'?'original local':'Short sincronizado')+' de '+current().name+' ('+current().platform+')?'))send(a)}
 async function copyText(){
@@ -135,5 +149,12 @@ async function copyText(){
  }
  $('copy').textContent='Texto copiado ✓'
 }
-refresh(true);setInterval(()=>{if(loaded)refresh()},2500)
+let sending=false,polling=false
+async function poll(){
+ if(sending||polling||document.hidden)return
+ polling=true
+ try{await refresh(!loaded)}finally{polling=false}
+}
+document.addEventListener('visibilitychange',poll)
+poll();setInterval(poll,3500)
 </script></html>

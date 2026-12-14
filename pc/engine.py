@@ -14,19 +14,34 @@ if not CAT.exists():catalog.refresh(CAT)
 GAMES=json.loads(CAT.read_text(encoding='utf8'))
 def read(p,default):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
+revision=secrets.token_hex(8)
+
 def write(p,value):
+    global revision
     tmp=p.with_suffix(".tmp")
     tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
+    if p==STATE and p.exists():
+        backup=p.with_suffix('.backup.json')
+        copy=backup.with_suffix('.tmp')
+        shutil.copyfile(p,copy)
+        copy.replace(backup)
     tmp.replace(p)
+    revision=secrets.token_hex(8)
 WIKI=read(HOME/'wikipedia.json',[])
 GAMES=catalog.merge(GAMES,WIKI)
 config=read(CONF,{})
 OUT=Path(config["output"])
 FF=shutil.which("ffmpeg");PROBE=shutil.which("ffprobe")
 if not FF or not PROBE:sys.exit("FFmpeg ou FFprobe nao encontrado no PATH.")
-state=read(STATE,{"games":{}})
+try:
+    state=read(STATE,{"games":{}})
+except json.JSONDecodeError:
+    state=read(STATE.with_suffix('.backup.json'),None)
+    if not state:raise
+    STATE.rename(HOME/f'checklist-danificado-{time.time_ns()}.json')
+    write(STATE,state)
 if state.get("selected") not in {g["id"] for g in GAMES}:
-    state["selected"]=next(iter(state["games"]),GAMES[0]["id"])
+    state["selected"]=next((g["id"] for g in GAMES if g["id"] in state["games"]),GAMES[0]["id"])
 lock=threading.RLock()
 status="Pronto.";busy=False;token=secrets.token_urlsafe(32)
 def game(gid):
@@ -43,12 +58,20 @@ def probe(p):
 def originals(g):
     return [CACHE/f"{v}.{ext}" for v in g["videos"] for ext in ("mkv","mp4","webm","mov") if (CACHE/f"{v}.{ext}").is_file()]
 
+def selected_original(g):
+    paths=originals(g)
+    video=state['games'].get(g['id'],{}).get('video')
+    if video:return next((p for p in paths if p.stem==video),None)
+    return paths[0] if len(paths)==1 else None
+
 def source(g,alternate):
     info=state['games'].get(g['id'],{})
     v=info.get('video') if alternate else None
     if v not in g['videos']:v=random.choice(g['videos'])
     for path in originals(g):
-        if path.stem==v:return path
+        if path.stem==v:
+            probe(path)
+            return path
     log("Baixando "+g['name'])
     node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
     cmd=['yt-dlp','--no-playlist','--continue','--retries','10','--fragment-retries','10','-f','bestvideo+bestaudio/best','--merge-output-format','mkv','--no-progress','-o',str(CACHE/(v+'.%(ext)s'))]
@@ -88,15 +111,21 @@ def render(g,alternate,keep_start=False):
         log("Renderizando em 1080x1920 / 60 FPS...")
         with (HOME/"ffmpeg.log").open("w",encoding="utf-8") as errors:
             proc=subprocess.Popen(cmd,cwd=work,stdout=subprocess.PIPE,stderr=errors,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
-            for line in proc.stdout:
-                if line.startswith("out_time_us="):
-                    try:log(f"Renderizando: {min(99,int(int(line.split('=')[1])/650000))}%")
-                    except ValueError:pass
+            total_us=max(1,min(65,duration)*1_000_000)
+            with proc.stdout:
+                for line in proc.stdout:
+                    if line.startswith("out_time_us="):
+                        try:
+                            elapsed=int(line.split('=')[1])
+                            log(f"Renderizando: {min(99,int(elapsed*100/total_us))}%")
+                        except ValueError:pass
             if proc.wait()!=0:raise RuntimeError("FFmpeg falhou. Consulte ffmpeg.log na pasta do Engine.")
-        if probe(tmp)<min(duration,65)-0.3:raise RuntimeError("Renderizacao incompleta.")
+        if abs(probe(tmp)-min(duration,65))>0.3:raise RuntimeError("Renderizacao incompleta.")
         name=g["id"]+".mp4"
         with lock:
             if not OUT.is_dir():raise ValueError("Pasta de saída indisponível")
+            if not alternate and not keep_start and (OUT/name).exists():
+                raise ValueError("Já existe um Short com esse nome. Arquivo preservado.")
             tmp.replace(OUT/name)
             state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"state":"generated"}
             write(STATE,state)
@@ -143,12 +172,16 @@ def run(action,data):
         threading.Thread(target=render,args=(details(g),action=='alternate'),daemon=True).start()
         return
     if action=='original':
-        for path in originals(g):path.unlink()
+        path=selected_original(g)
+        if not path:raise ValueError('Nenhum original identificado para este Short.')
+        path.unlink()
         log('Original local excluído.')
     elif action=='delete':
+        if not info.get('file'):raise ValueError('Não há Short para excluir.')
+        if not OUT.is_dir():raise ValueError('Pasta de saída indisponível.')
         (OUT/(k+'.mp4')).unlink(missing_ok=True)
         info.pop('file',None)
-        if info.get('state')!='published':info.clear()
+        if info.get('state')!='published':info['state']=''
         log('Short excluído.')
     elif action=='publish':
         info.update(state='published',platform=g['platform'],identity=pair(g)[1])
@@ -161,8 +194,9 @@ def run(action,data):
         log('Marcação removida.')
     elif action=='edit':
         values={key:data[key].strip()[:120] for key in ('name','year','publisher','developer')}
-        if not catalog.normalize(values['name']) or not re.fullmatch('[0-9]{4}',values['year']):raise ValueError('Confira nome e ano.')
+        if not any(c.isalnum() for c in values['name']) or (values['year'] and not re.fullmatch('[0-9]{4}',values['year'])):raise ValueError('Confira nome e ano.')
         state.setdefault('metadata',{})[k]=values
+        if info.get('state')=='published':info['identity']=pair(g)[1]
         log('Dados salvos. Usados na próxima renderização.')
     else:raise ValueError('Comando inválido.')
     write(STATE,state)
@@ -170,10 +204,13 @@ def run(action,data):
 def snapshot():
     used=published()
     rows=[]
+    cached={p.stem for p in CACHE.iterdir() if p.suffix.lower() in ('.mkv','.mp4','.webm','.mov')}
     for item in GAMES:
         g=details(item)
         info=state['games'].get(g['id'],{})
-        rows.append(dict(id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
+        video=info.get('video')
+        original=video in cached if video else len(cached.intersection(g['videos']))==1
+        rows.append(dict(original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
     return rows
 
 KEY=HOME/'panel.key'
@@ -200,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/':return self.reply(PAGE.replace('LOCAL_KEY',token if host=='127.0.0.1' else ''),html=True)
         if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
         with lock:
-            result=dict(status=status,busy=busy,selected=state['selected'])
+            result=dict(revision=revision,status=status,busy=busy,selected=state['selected'])
             if self.path=='/list':result['games']=snapshot()
         self.reply(result)
 
@@ -211,12 +248,15 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=4096:raise ValueError('Pedido inválido.')
             data=json.loads(self.rfile.read(n))
             with lock:
+                if data.get('revision',revision)!=revision:
+                    return self.reply(dict(error='A lista mudou. Confira o jogo e tente novamente.'),409)
                 run(data['action'],data)
                 self.reply(dict(selected=state['selected']))
         except Exception as e:self.reply(dict(error=str(e)),400)
     def log_message(self,*args):pass
 
 def update_catalog():
+    global revision
     if time.time()-CAT.stat().st_mtime<86400:return
     try:
         catalog.refresh(CAT)
@@ -225,6 +265,7 @@ def update_catalog():
             known={g['id']:g for g in GAMES if g['videos']}
             known.update({g['id']:g for g in additions})
             GAMES[:]=catalog.merge(known.values(),WIKI)
+            revision=secrets.token_hex(8)
     except Exception as exc:
         (HOME/'refresh.log').write_text(str(exc),encoding='utf8')
 
