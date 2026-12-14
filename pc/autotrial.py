@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import time
 import trial
+import maintenance
 
 BRT=dt.timezone(dt.timedelta(hours=-3))
 LEAD=1800
@@ -45,6 +46,7 @@ class Queue:
         self.data=e.read(self.path,{})
         self.step=''
         self.deadline=0
+        self.next_cleanup=0
 
     def save(self):
         self.e.write(self.path,self.data)
@@ -79,8 +81,10 @@ class Queue:
         times=self.options()
         job=d.get('job',{})
         when=job.get('slot') or next_slot(times,time.time(),d.get('last',0))
-        return dict(times=times,paused=d.get('paused',False),alert=d.get('alert'),
-            next=stamp(when) if when else '',step=self.step or job.get('label',''),
+        space=shutil.disk_usage(self.e.HOME).free/1024**3
+        storage=f'{space:.1f} GB livres · {d.get("freed",0)/1024**2:.0f} MB liberados pelo app'
+        return dict(storage=storage,times=times,paused=d.get('paused',False),alert=d.get('alert'),
+            next=stamp(when) if when else '',step=self.step or ('Pronto para publicar · ' if job.get('phase')=='ready' else '')+job.get('label',''),
             history=d.get('history',[])[:8],current=job.get('gid'),skipped=len(d.get('skipped',{})))
 
     def eligible(self):
@@ -128,6 +132,8 @@ class Queue:
             if not e.render(e.game(gid),False,worker=True):
                 with e.lock:
                     self.data.setdefault('skipped',{})[gid]=time.time()+86400
+                    failed=dict(time=stamp(time.time()),label=job['label'],error=e.status[:220])
+                    self.data['failures_log']=([failed]+self.data.get('failures_log',[]))[:20]
                     self.data.pop('job')
                     self.data['failures']=self.data.get('failures',0)+1
                     if self.data['failures']>=3:
@@ -137,7 +143,7 @@ class Queue:
             self.data['failures']=0
             job.update(phase='upload')
             with e.lock:self.save()
-        if self.data.get('paused'):return
+        if self.data.get('paused') or time.time()>job['slot']+GRACE:return
         self.check(job)
         self.step='Enviando à Meta · '+job['label']
         e.log(self.step)
@@ -201,8 +207,18 @@ class Queue:
     def tick(self):
         e=self.e
         times=self.options()
-        if not times:return
         now=time.time()
+        if not e.busy and now>=self.next_cleanup:
+            self.next_cleanup=now+3600
+            try:
+                freed=maintenance.sweep(e,self.data,now)
+                if freed:
+                    with e.lock:
+                        self.data['freed']=self.data.get('freed',0)+freed
+                        self.save()
+            except OSError:
+                self.next_cleanup=now+300
+        if not times:return
         d=self.data
         if d.get('paused'):return
         with e.lock:
@@ -227,6 +243,11 @@ class Queue:
                 self.create(slot)
                 job=d.get('job')
                 if not job:return
+            if job['phase']=='render' and e.state['games'].get(job['gid'],{}).get('state')=='generated':
+                # A crash can occur between committing the MP4 record and saving the queue.
+                self.check(job)
+                job.update(phase='upload')
+                with e.lock:self.save()
             if job['phase']=='verify':
                 token,_=trial.credentials()
                 self.verify(job,token)

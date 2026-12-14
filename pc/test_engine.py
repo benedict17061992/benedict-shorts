@@ -74,6 +74,89 @@ class ShortsTests(unittest.TestCase):
             self.assertFalse(queue.data['paused'])
             self.assertEqual(queue.eligible(),[])
 
+    def test_only_verified_download(self):
+        import maintenance
+        e=self.e
+        self.g['videos']=['testmovie01']
+        src=e.CACHE/'testmovie01.mkv'
+        src.write_bytes(b'original')
+        final=e.OUT/'final.mp4'
+        e.state['games']['0']=dict(source_file=src.name,video=src.stem,state='generated',file=final.name)
+        self.assertEqual(maintenance.discard_download(e,'0'),0)
+        final.write_bytes(b'invalid')
+        self.assertEqual(maintenance.discard_download(e,'0'),0)
+        with patch('autotrial.verify_media'),patch.object(e,'probe',return_value=65):
+            e.state['games']['1']=dict(video=src.stem,file='shared.mp4')
+            self.assertEqual(maintenance.discard_download(e,'0'),0)
+            del e.state['games']['1']
+            self.assertEqual(maintenance.discard_download(e,'0'),8)
+            self.assertEqual(maintenance.discard_download(e,'0'),0)
+        self.assertFalse(src.exists())
+        self.assertTrue(final.exists())
+
+    def test_cleanup(self):
+        import maintenance, time
+        e=self.e
+        self.g['videos']=['ABCDEFGHIJK']
+        e.game('1')['videos']=['12345678901']
+        now=time.time()
+        files=['ABCDEFGHIJK.f308.webm.part','ABCDEFGHIJK.mkv','12345678901.mp4.part',
+               '12345678901.mp4','unrelated.webm.part','ZYXWVUTSRQP.webm.part']
+        for name in files:
+            p=e.CACHE/name
+            p.write_bytes(b'abc')
+            os.utime(p,(now-100000,now-100000))
+        recent=e.CACHE/'ABCDEFGHIJK.mp4.part'
+        recent.touch()
+        (e.OUT/'output.mp4').touch()
+        d={'job':{'gid':'1'}}
+        e.busy=True
+        self.assertEqual(maintenance.sweep(e,d,now),0)
+        e.busy=False
+        self.assertEqual(maintenance.sweep(e,d,now),3)
+        self.assertFalse((e.CACHE/files[0]).exists())
+        for name in files[1:]:self.assertTrue((e.CACHE/name).exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue((e.OUT/'output.mp4').exists())
+
+    def test_cover_before_download(self):
+        e=self.e
+        e.state['metadata']={'0':dict(year='1995',publisher='Pub',developer='Dev')}
+        with patch('covers.resolve',return_value=None), patch.object(e,'source') as download:
+            e.render(self.g,False,worker=True)
+            self.assertIn('Capa',e.status)
+            download.assert_not_called()
+
+    def test_failed_render_moves_on(self):
+        import autotrial as q, time
+        e=self.e
+        e.config['trials']=dict(times=[q.stamp(time.time()+300)[-5:]],temporary_link=True)
+        queue=q.Queue(e)
+        queue.data['job']=dict(slot=time.time()+300,gid='0',phase='render',label='Test')
+        e.status='Erro: teste'
+        with patch.object(e,'render',return_value=False),patch.object(q.trial,'graph') as api:
+            queue.tick()
+            api.assert_not_called()
+        self.assertNotIn('job',queue.data)
+        self.assertIn('0',queue.data['skipped'])
+        self.assertEqual(queue.data['failures_log'][0]['error'],e.status)
+
+    def test_verify_after_restart(self):
+        import autotrial as q,time
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        e.state['games']['0']=dict(state='generated',file='example.mp4')
+        queue=q.Queue(e)
+        queue.data['job']=dict(slot=time.time()-3600,gid='0',phase='verify',media='55',attempt=time.time()-3600,label='Example')
+        queue.save()
+        queue=q.Queue(e)
+        with patch.object(q.trial,'credentials',return_value=('local','123')), patch.object(q.trial,'graph',return_value=dict(username='benedictplays',permalink='https://www.instagram.com/reel/abc/',is_shared_to_feed=False)) as api:
+            queue.tick()
+            api.assert_called_once_with('local','55',fields='username,permalink,is_shared_to_feed')
+        self.assertTrue(e.snapshot()[0]['done'])
+        self.assertIn('MB',queue.summary()['storage'])
+        self.assertNotIn('job',queue.data)
+
     def test_unknown_submission(self):
         import autotrial as q
         e=self.e

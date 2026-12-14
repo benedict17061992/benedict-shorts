@@ -1,4 +1,4 @@
-import autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
+import maintenance, autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -85,8 +85,10 @@ def source(g,alternate):
     node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
     cmd=['yt-dlp','--no-playlist','--continue','--retries','10','--fragment-retries','10','-f','bestvideo+bestaudio/best','--merge-output-format','mkv','--no-progress','-o',str(CACHE/(v+'.%(ext)s'))]
     if node.exists():cmd+=['--js-runtimes','node:'+str(node)]
-    with (HOME/'download.log').open('w') as f:
-        subprocess.run(cmd+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    last_download=HOME/'download.log'
+    if last_download.exists():last_download.replace(HOME/'download.previous.log')
+    with last_download.open('w') as f:
+        subprocess.run(cmd+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):
@@ -126,6 +128,21 @@ def render(g,alternate,keep_start=False,worker=False):
         g=details(g,True)
         missing=[label for key,label in [('year','ano'),('publisher','distribuidora'),('developer','desenvolvedora'),('platform','plataforma')] if not g.get(key,'').strip()]
         if missing:raise ValueError('Dados pendentes — '+', '.join(missing)+'. Veja a auditoria.')
+        from layout import background
+        work=HOME/"render";work.mkdir(exist_ok=True)
+        cover=work/(g["id"]+".png")
+        if g["cover"] and not cover.exists():
+            try:
+                with urllib.request.urlopen(g["cover"],timeout=15) as r:cover.write_bytes(r.read())
+            except OSError:pass
+        if not cover.exists():
+            import covers
+            log('Buscando capa de '+g['name'])
+            cover=covers.resolve(g)
+        if worker:
+            if not cover:raise ValueError('Capa não encontrada')
+            from PIL import Image
+            with Image.open(cover) as image:image.verify()
         src=source(g,alternate or keep_start);duration=probe(src)
         info=state["games"].get(g["id"],{})
         span=max(0,duration-65)
@@ -141,18 +158,6 @@ def render(g,alternate,keep_start=False,worker=False):
             log('Analisando movimento e cortes do trailer')
             start=trailers.best_start(FF,src,duration,info.get('start') if alternate else None)
         if keep_start:start=info["start"]
-        from layout import background
-        work=HOME/"render";work.mkdir(exist_ok=True)
-        cover=work/(g["id"]+".png")
-        if g["cover"] and not cover.exists():
-            try:
-                with urllib.request.urlopen(g["cover"],timeout=15) as r:cover.write_bytes(r.read())
-            except OSError:pass
-        if not cover.exists():
-            import covers
-            log('Buscando capa de '+g['name'])
-            cover=covers.resolve(g)
-        if worker and not cover:raise ValueError('Capa não encontrada')
         background(g,cover,work/"bg.ppm")
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
@@ -181,6 +186,12 @@ def render(g,alternate,keep_start=False,worker=False):
                 tmp.rename(output_path(name))
             state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"source_file":src.name,"state":"generated"}
             write(STATE,state)
+        freed=maintenance.discard_download(sys.modules[__name__],g['id']) if automation else 0
+        if freed:
+            with lock:
+                automation.data['freed']=automation.data.get('freed',0)+freed
+                try:automation.save()
+                except OSError:pass
         log("Short pronto • "+g["name"]+(" • capa indisponível" if not cover else ""))
         return True
     except Exception as e:log("Erro: "+str(e))
