@@ -122,8 +122,10 @@ def run(action,data):
     if busy:raise ValueError('Aguarde o processamento.')
     used=published() if action in ('generate','alternate','random') else set()
     if action=='random':
+        # Older channel matches only affect random draws, never project progress.
+        used.update(pair(g) for g in GAMES if g['id'] in state.get('prior_channel_matches',{}))
         pool=[g for g in GAMES if g['videos'] and pair(g) not in used and not state['games'].get(g['id'],{}).get('file')]
-        if not pool:raise ValueError('Todos os jogos estão prontos ou publicados.')
+        if not pool:raise ValueError('Nenhum gameplay disponível para sorteio.')
         g=random.choice(pool)
     else:g=game(data['id'])
     k=g['id']
