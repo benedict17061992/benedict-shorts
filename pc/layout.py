@@ -47,7 +47,8 @@ def background(game, cover, target):
     anchor='lm' if art else 'mm'
     fields=[('RELEASE',game['year']),('PUBLISHER',game['publisher']),
             ('DEVELOPER',game['developer']),('PLATFORM',game['platform'])]
-    fields=[(k,v) for k,v in fields if v]
+    if any(not v for _,v in fields):
+        raise ValueError('Ficha incompleta. Confira os dados antes de gerar.')
     for size in range(40,17,-1):
         value=face(size,True)
         blocks=[(k,lines(v,value,width)) for k,v in fields]

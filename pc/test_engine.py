@@ -215,16 +215,26 @@ class ShortsTests(unittest.TestCase):
         import audit, trailers
         e=self.e
         self.assertEqual(e.details(self.g)['year'],'')
+        with patch.object(e,'source') as fetch:
+            e.render(self.g,False)
+            fetch.assert_not_called()
+            self.assertIn('Dados pendentes',e.status)
         self.assertNotIn('1995',e.snapshot()[0]['caption'])
         values,why=audit.decide({'a':dict(year='1995',publisher='EA'),'b':dict(year='1996',publisher='Electronic Arts')})
         self.assertEqual(values['publisher'],'Electronic Arts')
         self.assertEqual(why['year'],'divergente')
+        source={'Wikipédia':dict(year='2019',developer='Saber Interactive',publisher='CD Projekt Red')}
+        values,why=audit.decide(source)
+        self.assertEqual(values,source['Wikipédia'])
+        self.assertIn('fonte única',why['year'])
+        self.assertEqual(audit.decide(dict(source,other=dict(year='2015')))[0]['year'],'')
         self.assertNotEqual(audit.key('Example II'),audit.key('Example II Remastered'))
         self.assertIsNone(trailers.candidate(self.g,dict(channel_id='fake',title='Example Gameplay Trailer PS1',id='12345678901')))
         self.assertFalse(e.catalog.merge([dict(self.g,platform='Mobile')],[]))
 
     def test_media(self):
         e = self.e
+        e.state['metadata']={'1':dict(year='1995',publisher='Publisher',developer='Studio')}
         for duration in (2, 90):
             path = e.CACHE/'other.mkv'
             subprocess.run([e.FF,'-v','error','-y','-f','lavfi','-i','color=s=160x90:r=10',

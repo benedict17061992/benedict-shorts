@@ -100,6 +100,10 @@ def decide(sources):
         verdict=''
         if 'Oficial' in values:
             verdict=values['Oficial']
+        elif len(values)==1 and 'Wikipédia' in values:
+            result[f]=values['Wikipédia']
+            reasons[f]='Wikipédia (fonte única)'
+            continue
         elif counts:
             winner,n=counts.most_common(1)[0]
             if n>=2 and n*2>len(values):

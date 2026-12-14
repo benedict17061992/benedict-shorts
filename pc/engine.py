@@ -124,6 +124,8 @@ def render(g,alternate,keep_start=False):
     try:
         log('Conferindo dados de '+g['name'])
         g=details(g,True)
+        missing=[label for key,label in [('year','ano'),('publisher','distribuidora'),('developer','desenvolvedora'),('platform','plataforma')] if not g.get(key,'').strip()]
+        if missing:raise ValueError('Dados pendentes — '+', '.join(missing)+'. Veja a auditoria.')
         src=source(g,alternate or keep_start);duration=probe(src)
         info=state["games"].get(g["id"],{})
         span=max(0,duration-65)

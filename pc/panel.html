@@ -67,7 +67,7 @@ details button,details input{margin:4px 0 10px}
 </div>
 <div id="publication">
 <small>Texto para publicação</small>
-<small id="yearNote" hidden>Ano sem confirmação. Omitido automaticamente.</small>
+<small id="yearNote" hidden>Ano pendente. A geração exige a ficha completa.</small>
 <pre id="caption"></pre>
 <div class="row"><button id="copy" onclick="copyText()">Copiar texto</button><button id="alternate" onclick="send('alternate')">Trocar trecho</button></div>
 </div>
@@ -156,11 +156,12 @@ function draw(){
  $('auditBox').hidden=!g.audit
  if(g.audit){
   const count=Object.values(g.audit).filter(x=>['confirmado','oficial'].includes(x)).length
-  $('auditLabel').textContent='Auditoria · '+count+' de 3 confirmados'
+  const wikiCount=Object.values(g.audit).filter(x=>x.startsWith('Wikipédia')).length
+  $('auditLabel').textContent='Auditoria · '+count+' confirmados'+(wikiCount?' · '+wikiCount+' da Wikipédia':'')
   $('auditTable').replaceChildren()
   for(const [k,label] of Object.entries({year:'Ano',publisher:'Distribuidora',developer:'Desenvolvedora'})){
    const row=document.createElement('p')
-   row.textContent=[label,g[k]||'Omitido',g.audit[k]].join(' · ')
+   row.textContent=[label,g[k]||'Pendente',g.audit[k]].join(' · ')
    for(const [source,data] of Object.entries(g.sources||{})){
     if(!data[k])continue
     const line=document.createElement('small')
