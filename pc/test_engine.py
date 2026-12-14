@@ -111,6 +111,22 @@ class ShortsTests(unittest.TestCase):
         self.assertTrue((e.CACHE/'sourceB.mkv').exists())
         self.assertTrue((e.OUT/'0.mp4').exists())
 
+    def test_names(self):
+        e=self.e
+        g=dict(self.g,name='50 CENT: BULLETPROOF',platform='PS2')
+        self.assertEqual(e.unique_name(g),'50 CENT BULLETPROOF - PS2.mp4')
+        (e.OUT/e.unique_name(g)).touch()
+        self.assertEqual(e.unique_name(g),'50 CENT BULLETPROOF - PS2 (2).mp4')
+        for bad in ('../other.mp4','C:/other.mp4','x:stream.mp4','x.txt'):
+            with self.assertRaises(ValueError):e.output_path(bad)
+        data=self.prepare_finish()
+        name=e.unique_name(self.g)
+        (e.OUT/'0.mp4').rename(e.OUT/name)
+        e.state['games']['0']['file']=name
+        e.run('finish',dict(data,file=name))
+        self.assertFalse((e.OUT/name).exists())
+        self.assertTrue((e.OUT/'1.mp4').exists())
+
     def test_media(self):
         e = self.e
         for duration in (2, 90):
@@ -123,7 +139,7 @@ class ShortsTests(unittest.TestCase):
                 e.state['games']['1']['start']=0
             e.render(g,duration==90)
             self.assertTrue(e.status.startswith('Short pronto'),e.status)
-            out=e.OUT/'1.mp4'
+            out=e.OUT/'Example - PS2.mp4'
             self.assertAlmostEqual(e.probe(out),min(65,duration),delta=.2)
             streams=json.loads(subprocess.check_output([e.PROBE,'-v','error','-show_streams','-of','json',str(out)]))['streams']
             self.assertEqual((streams[0]['width'],streams[0]['height'],streams[0]['r_frame_rate']),(1080,1920,'60/1'))

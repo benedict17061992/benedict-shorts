@@ -84,6 +84,31 @@ def caption(g):
     title = ' - '.join(filter(None, (g['name'], g['platform'], g['year'])))
     return f"{title}\n\n#{g['tag']} #Gameplay"
 
+def short_name(g):
+    def clean(text):
+        text=re.sub(r'[<>:"/\\|?*\x00-\x1f]+',' ',text)
+        return ' '.join(text.split()).strip(' .')
+    title=clean(g['name'])
+    if not title:raise ValueError('Confira o nome do jogo.')
+    return f"{title[:140].rstrip(' .')} - {clean(g['platform'])}.mp4"
+
+def output_path(filename):
+    if not filename or Path(filename).name!=filename or ':' in filename or not filename.endswith('.mp4'):
+        raise ValueError('Nome do Short inválido.')
+    path=OUT/filename
+    if path.is_symlink():raise ValueError('Atalho inesperado na pasta de saída.')
+    return path
+
+def unique_name(g):
+    base=short_name(g)
+    reserved={v['file'].casefold() for v in state['games'].values() if v.get('file')}
+    candidate=base
+    number=2
+    while candidate.casefold() in reserved or output_path(candidate).exists():
+        candidate=f'{base[:-4]} ({number}).mp4'
+        number+=1
+    return candidate
+
 def render(g,alternate,keep_start=False):
     global busy
     try:
@@ -125,12 +150,14 @@ def render(g,alternate,keep_start=False):
                         except ValueError:pass
             if proc.wait()!=0:raise RuntimeError("FFmpeg falhou. Consulte ffmpeg.log na pasta do Engine.")
         if abs(probe(tmp)-min(duration,65))>0.3:raise RuntimeError("Renderizacao incompleta.")
-        name=g["id"]+".mp4"
+        name=info.get('file') if alternate or keep_start else None
         with lock:
             if not OUT.is_dir():raise ValueError("Pasta de saída indisponível")
-            if not alternate and not keep_start and (OUT/name).exists():
-                raise ValueError("Já existe um Short com esse nome. Arquivo preservado.")
-            tmp.replace(OUT/name)
+            if name:
+                tmp.replace(output_path(name))
+            else:
+                name=unique_name(g)
+                tmp.rename(output_path(name))
             state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"source_file":src.name,"state":"generated"}
             write(STATE,state)
         log("Short pronto • "+g["name"]+(" • capa indisponível" if not cover else ""))
@@ -153,11 +180,11 @@ def published():
 
 def finish(g,info,data):
     key=g['id']
-    filename=key+'.mp4'
+    filename=info.get('file')
     video=info.get('video')
     if data.get('revision')!=revision or data.get('file')!=filename:
         raise ValueError('Atualize o painel e confira o Short selecionado.')
-    if info.get('file')!=filename or not video or video not in g['videos']:
+    if not filename or not video or video not in g['videos']:
         raise ValueError('Não foi possível confirmar os arquivos deste Short.')
     if not OUT.is_dir() or not CACHE.is_dir():
         raise ValueError('Pasta indisponível. Tente novamente.')
@@ -169,7 +196,7 @@ def finish(g,info,data):
         paths=[p for p in paths if p.name==info['source_file']]
     if len(paths)>1:
         raise ValueError('Há mais de um original possível. Arquivos preservados.')
-    targets=[OUT/filename,*paths]
+    targets=[output_path(filename),*paths]
     if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in targets):
         raise ValueError('Arquivo inesperado. Exclusão cancelada.')
     # Commit the checklist before removing any media. A failed cleanup can be retried.
@@ -226,7 +253,7 @@ def run(action,data):
     elif action=='delete':
         if not info.get('file'):raise ValueError('Não há Short para excluir.')
         if not OUT.is_dir():raise ValueError('Pasta de saída indisponível.')
-        (OUT/(k+'.mp4')).unlink(missing_ok=True)
+        output_path(info['file']).unlink(missing_ok=True)
         info.pop('file',None)
         if info.get('state')!='published':info['state']=''
         log('Short excluído.')
@@ -237,7 +264,7 @@ def run(action,data):
         ids={item['id'] for item in GAMES if pair(item)==pair(g)}
         for key,record in state['games'].items():
             if key in ids or (record.get('platform'),record.get('identity'))==pair(g):
-                if record.pop('cleanup',False) and not (OUT/(key+'.mp4')).exists():
+                if record.pop('cleanup',False) and record.get('file') and not output_path(record['file']).exists():
                     record.pop('file',None)
                 record['state']='generated' if record.get('file') else ''
         log('Marcação removida.')
