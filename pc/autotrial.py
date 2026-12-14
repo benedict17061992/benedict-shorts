@@ -1,0 +1,258 @@
+"""One persistent Instagram queue, owned by the local panel process."""
+import datetime as dt
+import hashlib
+import json
+import random
+import re
+import shutil
+import subprocess
+import time
+import trial
+
+BRT=dt.timezone(dt.timedelta(hours=-3))
+LEAD=1800
+GRACE=900
+
+
+def next_slot(times,now,last):
+    date=dt.datetime.fromtimestamp(now,BRT).date()
+    for day in (date,date+dt.timedelta(days=1)):
+        for hm in sorted(set(times)):
+            when=dt.datetime.combine(day,dt.time.fromisoformat(hm),BRT).timestamp()
+            if when>last and when>=now:
+                return when
+    return None
+
+
+def stamp(t):
+    return dt.datetime.fromtimestamp(t,BRT).strftime('%d/%m %H:%M')
+
+
+def verify_media(e,path):
+    out=json.loads(subprocess.check_output([e.PROBE,'-v','error','-show_streams','-show_format',
+        '-of','json',str(path)],creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),timeout=30))
+    video=next(s for s in out['streams'] if s['codec_type']=='video')
+    if ((video['width'],video['height'],video['r_frame_rate'])!=(1080,1920,'60/1')
+        or not any(s['codec_type']=='audio' for s in out['streams'])
+        or not 0<float(out['format']['duration'])<=65.3):
+        raise ValueError('Vídeo fora do padrão')
+
+
+class Queue:
+    def __init__(self,e):
+        self.e=e
+        self.path=e.HOME/'trials-queue.json'
+        self.data=e.read(self.path,{})
+        self.step=''
+        self.deadline=0
+
+    def save(self):
+        self.e.write(self.path,self.data)
+
+    def options(self):
+        cfg=self.e.config.get('trials',{})
+        times=cfg.get('times',[])
+        if cfg.get('temporary_link') is not True or not times:return []
+        if any(not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',x) for x in times):return []
+        return sorted(set(times))
+
+    def alert(self,text):
+        with self.e.lock:
+            self.data.update(alert=text,paused=True)
+            self.save()
+            self.e.log(text)
+
+    def toggle(self,pause):
+        with self.e.lock:
+            if not pause and self.data.get('job',{}).get('phase')=='sending':
+                raise ValueError('Envio incerto. Confira a publicação antes de retomar.')
+            if not pause and self.data.get('alert') and self.e.busy:
+                raise ValueError('Aguarde o fim da verificação.')
+            self.data['paused']=pause
+            if not pause:
+                self.data.pop('alert',None)
+                self.data['failures']=0
+            self.save()
+
+    def summary(self):
+        d=self.data
+        times=self.options()
+        job=d.get('job',{})
+        when=job.get('slot') or next_slot(times,time.time(),d.get('last',0))
+        return dict(times=times,paused=d.get('paused',False),alert=d.get('alert'),
+            next=stamp(when) if when else '',step=self.step or job.get('label',''),
+            history=d.get('history',[])[:8],current=job.get('gid'),skipped=len(d.get('skipped',{})))
+
+    def eligible(self):
+        e=self.e
+        used=e.published()
+        used.update(e.pair(g) for g in e.GAMES if g['id'] in e.state.get('prior_channel_matches',{})
+                    or e.state['games'].get(g['id'],{}).get('file'))
+        skipped=self.data.get('skipped',{})
+        return [g for g in e.GAMES if g['videos'] and e.pair(g) not in used
+                and skipped.get(g['id'],0)<time.time()
+                and all(e.details(g).get(f) for f in ('year','publisher','developer'))]
+
+    def create(self,slot):
+        e=self.e
+        if shutil.disk_usage(e.HOME).free<5*1024**3:
+            self.alert('Pouco espaço no notebook. Fila pausada.')
+            return
+        with e.lock:
+            pool=self.eligible()
+            if not pool:
+                self.alert('Sem gameplay elegível com ficha completa. Confira a lista.')
+                return
+            g=random.choice(pool)
+            gid=g['id']
+            self.data['job']=dict(slot=slot,gid=gid,phase='render',
+                label=e.details(g)['name']+' · '+g['platform'])
+            self.save()
+
+    def check(self,job):
+        e=self.e
+        g=e.game(job['gid'])
+        info=e.state['games'][job['gid']]
+        if (not g['videos'] or g.get('credit') or info.get('state')!='generated'
+            or info.get('video') not in g['videos'] or e.pair(g) in e.published()):
+            raise ValueError('Seleção mudou')
+        path=e.output_path(info['file'])
+        verify_media(e,path)
+        return g,path
+
+    def prepare(self,job):
+        e=self.e
+        gid=job['gid']
+        if job['phase']=='render':
+            self.step='Preparando · '+job['label']
+            if not e.render(e.game(gid),False,worker=True):
+                with e.lock:
+                    self.data.setdefault('skipped',{})[gid]=time.time()+86400
+                    self.data.pop('job')
+                    self.data['failures']=self.data.get('failures',0)+1
+                    if self.data['failures']>=3:
+                        self.alert('Três tentativas de geração falharam. Confira downloads e capas.')
+                    else:self.save()
+                return
+            self.data['failures']=0
+            job.update(phase='upload')
+            with e.lock:self.save()
+        if self.data.get('paused'):return
+        self.check(job)
+        self.step='Enviando à Meta · '+job['label']
+        e.log(self.step)
+        receipt=trial.prepare_game(e,gid,worker=True)
+        with e.lock:
+            job.update(phase='ready',receipt=receipt)
+            self.save()
+            e.log('Trial pronto para '+stamp(job['slot']))
+
+    def publish(self,job):
+        e=self.e
+        g,path=self.check(job)
+        r=job['receipt']
+        token,ig=trial.credentials()
+        if (r['ig']!=ig or r['account']!=trial.ACCOUNT or r['strategy']!='MANUAL'
+            or r['share_to_feed'] is not False or r.get('published') is not False
+            or r.get('attempt') or r['caption']!=e.caption(e.details(g))
+            or r['filename']!=path.name or not r['container'].isdigit()):
+            raise ValueError('Configuração de Trial inválida')
+        with path.open('rb') as f:
+            if hashlib.file_digest(f,'sha256').hexdigest()!=r['sha256']:raise ValueError('Vídeo alterado')
+        if trial.graph(token,r['container'],fields='status_code')['status_code']!='FINISHED':
+            raise ValueError('Contêiner indisponível')
+        with e.lock:
+            now=time.time()
+            if self.data.get('paused') or not job['slot']<=now<=job['slot']+GRACE:return
+            job.update(phase='sending',attempt=now)
+            self.save()  # durable before POST: never retry an ambiguous submission
+        self.step='Publicando Trial · '+job['label']
+        post=trial.graph(token,ig+'/media_publish',payload={'creation_id':r['container']})
+        if not post['id'].isdigit():raise ValueError('Resposta inesperada')
+        with e.lock:
+            job.update(phase='verify',media=post['id'])
+            self.save()
+        self.verify(job,token)
+
+    def verify(self,job,token):
+        e=self.e
+        self.step='Verificando feed · '+job['label']
+        post=trial.graph(token,job['media'],fields='username,permalink,is_shared_to_feed')
+        if post.get('username')!=trial.ACCOUNT or type(post.get('is_shared_to_feed')) is not bool:
+            raise ValueError('Destino não confirmado')
+        feed=post['is_shared_to_feed']
+        gid=job['gid']
+        with e.lock:
+            g=e.game(gid)
+            info=e.state['games'][gid]
+            info.update(state='published',identity=e.pair(g)[1],platform=g['platform'],
+                        instagram=job['media'],feed=feed)
+            e.write(e.STATE,e.state)
+            row=dict(gid=gid,label=job['label'],time=stamp(job['attempt']),media=job['media'],
+                     url=post['permalink'],feed=feed,created=job['attempt'])
+            d=self.data
+            d['history']=[row]+[h for h in d.get('history',[]) if h['media']!=row['media']][:99]
+            d['last']=job['slot']
+            d.pop('job')
+            self.save()
+            e.log('Publicado no Instagram · '+job['label'])
+
+
+    def tick(self):
+        e=self.e
+        times=self.options()
+        if not times:return
+        now=time.time()
+        d=self.data
+        if d.get('paused'):return
+        with e.lock:
+            if d.get('paused') or e.busy or now<self.deadline:return
+            job=d.get('job')
+            if job and job['phase']=='sending':
+                self.alert('Publicação incerta · '+job['label']+' · fila pausada para evitar repetição')
+                return
+            slot=job['slot'] if job else next_slot(times,now,d.get('last',0))
+            if not slot or slot-now>LEAD:return
+            if job and job['phase']!='verify':
+                if now>slot+GRACE or dt.datetime.fromtimestamp(slot,BRT).strftime('%H:%M') not in times:
+                    d['last']=slot
+                    d.pop('job')
+                    self.save()
+                    e.log('Horário encerrado. Nenhuma publicação atrasada.')
+                    return
+                if job['phase']=='ready' and now<slot:return
+            e.busy=True
+        try:
+            if not job:
+                self.create(slot)
+                job=d.get('job')
+                if not job:return
+            if job['phase']=='verify':
+                token,_=trial.credentials()
+                self.verify(job,token)
+            elif job['phase']=='ready':
+                self.publish(job)
+            else:
+                self.prepare(job)
+        except Exception as exc:
+            phase=job.get('phase') if job else None
+            reason=str(exc)[:130] if isinstance(exc,(ValueError,RuntimeError)) else type(exc).__name__
+            if phase=='sending':
+                self.alert('Envio incerto · '+job['label']+' · não será reenviado')
+            elif phase in ('upload','verify') and job.get('retries',0)<2:
+                job['retries']=job.get('retries',0)+1
+                self.deadline=time.time()+45
+                e.log('Tentando de novo em 45 s · '+reason)
+            else:
+                self.alert(('Confira o feed · ' if phase=='verify' else 'Fila pausada · ')+reason)
+        finally:
+            with e.lock:
+                self.step=''
+                e.busy=False
+
+    def loop(self):
+        while True:
+            try:self.tick()
+            except Exception:
+                self.data.update(paused=True,alert='Erro na fila. Verifique o armazenamento local.')
+            time.sleep(5)

@@ -30,6 +30,61 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual(self.e.HOME, home)
         self.g = self.e.game('0')
 
+    def test_timetable(self):
+        import autotrial as q
+        times=['09:00','13:00','18:00','22:00']
+        t=q.dt.datetime(2026,12,14,8,45,tzinfo=q.BRT).timestamp()
+        self.assertEqual(q.stamp(q.next_slot(times,t,0)),'14/12 09:00')
+        self.assertEqual(q.stamp(q.next_slot(times,t,t+900)),'14/12 13:00')
+        self.assertEqual(q.stamp(q.next_slot(times,t+14*3600,0)),'15/12 09:00')
+        self.assertIsNone(q.next_slot([],t,0))
+
+    def test_queue(self):
+        import autotrial as q
+        e=self.e
+        queue=e.automation=q.Queue(e)
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        e.state['metadata']={'0':dict(year='1995',publisher='Pub',developer='Dev')}
+        start=q.dt.datetime(2026,12,14,8,45,tzinfo=q.BRT).timestamp()
+        def render(g,*args,**kw):
+            (e.OUT/'clip.mp4').write_bytes(b'test')
+            e.state['games']['0']=dict(state='generated',video='sourceA',file='clip.mp4')
+            return True
+        receipt=dict(account='benedictplays',ig='123',strategy='MANUAL',share_to_feed=False,
+                     published=False,caption=e.caption(e.details(self.g)),container='42',
+                     filename='clip.mp4',sha256=q.hashlib.sha256(b'test').hexdigest())
+        with patch.object(q.time,'time',return_value=start) as clock, patch.object(e,'render',side_effect=render), patch.object(q,'verify_media'), patch.object(q.trial,'prepare_game',return_value=receipt), patch.object(q.trial,'credentials',return_value=('token','123')), patch.object(q.trial,'graph') as api:
+            queue.tick()
+            self.assertEqual(queue.data['job']['phase'],'ready')
+            api.assert_not_called()
+            queue=e.automation=q.Queue(e)
+            queue.toggle(True)
+            clock.return_value=start+900
+            queue.tick()
+            api.assert_not_called()
+            queue.toggle(False)
+            api.side_effect=[dict(status_code='FINISHED'),dict(id='55'),
+                             dict(username='benedictplays',permalink='https://www.instagram.com/reel/abc/',is_shared_to_feed=True)]
+            queue.tick()
+            queue.tick()
+            self.assertEqual(api.call_count,3)
+            self.assertEqual(api.call_args_list[1].kwargs['payload'],dict(creation_id='42'))
+            self.assertEqual(e.state['games']['0']['state'],'published')
+            self.assertTrue(queue.data['history'][0]['feed'])
+            self.assertFalse(queue.data['paused'])
+            self.assertEqual(queue.eligible(),[])
+
+    def test_unknown_submission(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        queue=q.Queue(e)
+        queue.data['job']=dict(phase='sending',label='Example')
+        with patch.object(q.trial,'graph') as api:
+            queue.tick()
+            api.assert_not_called()
+            self.assertTrue(queue.data['paused'])
+
     def test_text(self):
         self.assertEqual(self.e.caption(self.g), 'Example - PS1 - 1995\n\n#PS1 #Gameplay ')
         self.assertEqual(self.e.caption(dict(self.g,year='')), 'Example - PS1\n\n#PS1 #Gameplay ')

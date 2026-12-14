@@ -50,10 +50,28 @@ details button,details input{margin:4px 0 10px}
 #mode{margin-bottom:8px}
 #pager{margin-top:12px}
 @media(max-width:365px){.row button,.entry{font-size:14px}.badge{font-size:11px}}
+#queue{padding:12px 14px;background:#19242a;border:1px solid #32454d;border-radius:14px;margin-bottom:12px;overflow-wrap:anywhere}
+#queue strong{color:var(--mint);font-size:14px}
+#queue small,#history a{display:block;margin:5px 0}
+#history a{padding:8px 0;text-decoration:none;border-top:1px solid #34414b}
+#queue progress{width:100%;height:7px;accent-color:var(--mint)}
+#queue summary{padding:8px 0 2px}
+#queue details{margin-top:7px}
+#problem{color:#ffc4bd}
 </style>
 <header><h1>Benedict <span>Shorts</span></h1><small>9:16 · 60 FPS</small></header>
 <nav><button id="homeTab" onclick="tab(false)" aria-pressed="true">Short</button><button id="listTab" onclick="tab(true)" aria-pressed="false">Listas</button></nav>
-<p id="status" role="status">Conectando…</p>
+<aside id="queue" hidden>
+<div class="heading"><strong id="queueState"></strong><small id="queueNext"></small></div>
+<small id="queueStep"></small>
+<p id="problem"></p>
+<progress id="bar"></progress>
+<small id="channelTotal"></small>
+<details><summary>Horários e publicações</summary>
+<small id="hours"></small><div id="history"></div>
+<button id="pause" onclick="toggleQueue()"></button>
+</details></aside>
+<p id="status"  role="status">Conectando…</p>
 <section id="home">
 <select id="mode" aria-label="Escolha do jogo" hidden><option value="generate">Jogo selecionado</option><option value="random">Jogo aleatório</option></select>
 <button id="generate" disabled onclick="generateShort()">Sortear e gerar Short</button>
@@ -226,7 +244,7 @@ function list(n=0,keep=false){
   const label=document.createElement('span'),state=document.createElement('span')
   btn.className='entry'+(g.done?' finished':'')
   label.textContent=g.name
-  info.textContent=[g.platform,g.year,g.credit?'Trailer':g.video?'Com gameplay':''].filter(Boolean).join(' · ')
+  info.textContent=[g.platform,g.year,g.instagram?'Instagram':g.credit?'Trailer':g.video?'Com gameplay':''].filter(Boolean).join(' · ')
   label.append(info)
   badge(state,g)
   btn.append(label,state)
@@ -246,12 +264,53 @@ function showStage(value){
 
 }
 for(let k of ['search','platform','source'])$(k).oninput=()=>list()
+let schedule={},lastHistory=''
+async function toggleQueue(){
+ try{
+  const pause=!schedule.paused
+  if(!confirm(pause?'Pausar os próximos envios?':'Retomar os Trials nos horários programados?'))return
+  await request('/trials-pause',{pause})
+  await refresh(true)
+ }catch(e){alert(e.message)}
+}
+function showQueue(q,rows){
+ if(!q||!q.times)return
+ schedule=q
+ $('queue').hidden=false
+ $('queueState').textContent='Trials · '+(!q.times.length?'Desativado':q.paused?'Pausado':'Automático')
+ $('queueNext').textContent=q.paused||!q.next?'':'Próximo · '+q.next
+ $('queueStep').textContent=q.step||''
+ $('problem').textContent=q.alert||''
+ $('hours').textContent=q.times.length?'Todos os dias · Brasília · '+q.times.join(' / '):'Sem horários ativos'
+ $('pause').hidden=!q.times.length
+ $('pause').textContent=q.paused?'Retomar fila':'Pausar fila'
+ if(rows){
+  const channel=rows.filter(x=>x.video&&!x.credit)
+  const n=channel.filter(x=>x.done).length
+  $('channelTotal').textContent='Canal · '+n+' de '+channel.length.toLocaleString('pt-BR')+' concluídos'
+  $('bar').max=channel.length||1
+  $('bar').value=n
+ }
+ const key=JSON.stringify(q.history)
+ if(key!==lastHistory){
+  lastHistory=key
+  $('history').replaceChildren()
+  for(const h of q.history){
+   if(!/^https:\/\/www\.instagram\.com\/(reel|p)\/[a-zA-Z0-9_-]+\/?$/.test(h.url))continue
+   const a=document.createElement('a')
+   a.href=h.url;a.target='_blank';a.rel='noreferrer'
+   a.textContent=h.time+' · '+h.label+' ↗'
+   $('history').append(a)
+  }
+ }
+}
 async function refresh(full=false){
  const ticket=++inFlight
  try{
  let j=await request(full||!loaded?'/list':'/status')
  if(ticket!==inFlight)return
  if(!j.games&&(revision!==j.revision||busy&&!j.busy))return refresh(true)
+ showQueue(j.trials,j.games)
  $('status').textContent=['Pronto.','Pronto'].includes(j.status)?'':j.status
  $('status').hidden=!$('status').textContent
  $('contact').textContent=j.lastContact?'Última consulta do app · '+new Date(j.lastContact*1000).toLocaleString('pt-BR'):j.paired?'Pareado · aguardando contato do aplicativo':'Celular ainda não pareado'

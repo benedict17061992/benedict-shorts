@@ -1,4 +1,4 @@
-import trailers, gallery, gzip, catalog, re, hmac, audit
+import autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,7 +119,7 @@ def unique_name(g):
         number+=1
     return candidate
 
-def render(g,alternate,keep_start=False):
+def render(g,alternate,keep_start=False,worker=False):
     global busy
     try:
         log('Conferindo dados de '+g['name'])
@@ -134,6 +134,9 @@ def render(g,alternate,keep_start=False):
             if not span:raise ValueError("O vídeo inteiro já foi usado.")
             previous=info.get('start',0)
             if abs(start-previous)<min(15,span/3):start=span if previous<span/2 else 0
+        if worker and duration>80:
+            # Avoid sampling opening titles and closing credits when possible.
+            start=random.uniform(min(span*.25,120),span-min(span*.15,60))
         if g.get('credit') and not keep_start:
             log('Analisando movimento e cortes do trailer')
             start=trailers.best_start(FF,src,duration,info.get('start') if alternate else None)
@@ -149,6 +152,7 @@ def render(g,alternate,keep_start=False):
             import covers
             log('Buscando capa de '+g['name'])
             cover=covers.resolve(g)
+        if worker and not cover:raise ValueError('Capa não encontrada')
         background(g,cover,work/"bg.ppm")
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
@@ -178,9 +182,11 @@ def render(g,alternate,keep_start=False):
             state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"source_file":src.name,"state":"generated"}
             write(STATE,state)
         log("Short pronto • "+g["name"]+(" • capa indisponível" if not cover else ""))
+        return True
     except Exception as e:log("Erro: "+str(e))
     finally:
-        with lock:busy=False
+        if not worker:
+            with lock:busy=False
 
 def details(g,refresh=False):
     edits=state.get('metadata',{}).get(g['id'],{})
@@ -240,6 +246,8 @@ def finish(g,info,data):
     write(STATE,state)
     log('Concluído • '+details(g)['name']+' • original e Short removidos da pasta local e sincronizada.')
 
+automation=autotrial.Queue(sys.modules[__name__]) if __name__=='__main__' else None
+
 def run(action,data):
     global busy
     if busy:raise ValueError('Aguarde o processamento.')
@@ -258,6 +266,8 @@ def run(action,data):
         g=random.choice(pool)
     else:g=game(data['id'])
     k=g['id']
+    if automation and automation.data.get('job',{}).get('gid')==k:
+        raise ValueError('Jogo reservado para o próximo Trial.')
     info=state['games'].setdefault(k,{})
     if action=='authorizeTrailer':
         if g['videos'] or info.get('file') or data.get('confirmed') is not True:
@@ -342,7 +352,7 @@ def snapshot():
         info=state['games'].get(g['id'],{})
         video=info.get('video')
         original=video in cached if video else len(cached.intersection(g['videos']))==1
-        rows.append(dict(file=info.get("file"),cleanup=bool(info.get("cleanup")),original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),credit=g.get('credit'),canSearch=not item['videos'] and g['platform'] in trailers.SYSTEMS,wiki=g.get('wiki',''),caption=caption(g),audit=g.get('audit'),sources=g.get('sources'),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
+        rows.append(dict(instagram=info.get('instagram'),feed=info.get('feed'),file=info.get("file"),cleanup=bool(info.get("cleanup")),original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),credit=g.get('credit'),canSearch=not item['videos'] and g['platform'] in trailers.SYSTEMS,wiki=g.get('wiki',''),caption=caption(g),audit=g.get('audit'),sources=g.get('sources'),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
     return rows
 
 KEY=HOME/'panel.key'
@@ -395,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/':return self.reply(PAGE.replace('LOCAL_KEY',token if host=='127.0.0.1' else ''),html=True)
         if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
         with lock:
-            result=dict(paired=bool(phone.key),lastContact=phone.last_contact,revision=revision,status=status,busy=busy,selected=state['selected'])
+            result=dict(trials=automation.summary() if automation else {},paired=bool(phone.key),lastContact=phone.last_contact,revision=revision,status=status,busy=busy,selected=state['selected'])
             if self.path=='/list':result['games']=snapshot()
         self.reply(result)
 
@@ -412,6 +422,10 @@ class Handler(BaseHTTPRequestHandler):
                 try:return self.reply(dict(items=trailers.search(HOME,g)))
                 except (OSError,subprocess.SubprocessError):raise ValueError('Busca indisponível. Tente novamente.')
             with lock:
+                if self.path=='/trials-pause' and automation:
+                    if type(data.get('pause')) is not bool:raise ValueError('Opção inválida')
+                    automation.toggle(data['pause'])
+                    return self.reply(automation.summary())
                 if self.path=='/gallery-code':
                     return self.reply({'code':phone.issue()})
                 if self.path!='/command':return self.reply({},404)
@@ -457,4 +471,5 @@ if __name__=='__main__':
     with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:
         threading.Thread(target=update_catalog,daemon=True).start()
         threading.Thread(target=mobile,daemon=True).start()
+        threading.Thread(target=automation.loop,daemon=True).start()
         server.serve_forever()

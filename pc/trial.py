@@ -111,7 +111,7 @@ def graph(token, endpoint, payload=None, fields=None):
             params={'fields':fields} if fields else None, timeout=35, allow_redirects=False)
         data = response.json()
     except (requests.RequestException,ValueError):
-        raise RuntimeError('Meta sem resposta válida. Não houve publicação.') from None
+        raise RuntimeError('Meta sem resposta válida. Confira o estado da operação.') from None
     if response.status_code != 200 or 'error' in data:
         error = data.get('error',{})
         raise RuntimeError(f"Meta HTTP {response.status_code}, código {error.get('code')}, subcódigo {error.get('error_subcode')}")
@@ -132,7 +132,7 @@ def prepare(token, ig, path, caption, binary, receipt):
         if not cid.isdigit():
             raise ValueError('Contêiner inválido')
         job = dict(container=cid,account=ACCOUNT,sha256=digest,filename=path.name,
-                   strategy='MANUAL',published=False,created=time.time())
+                   strategy='MANUAL',share_to_feed=False,caption=caption,ig=ig,published=False,created=time.time())
         receipt.write_text(json.dumps(job),encoding='utf8')
         for _ in range(40):
             status = graph(token,cid,fields='status_code').get('status_code')
@@ -146,15 +146,22 @@ def prepare(token, ig, path, caption, binary, receipt):
         raise TimeoutError('Tempo de processamento esgotado')
 
 
-def prepare_game(engine, gid):
+def credentials():
+    token = (Path(__file__).resolve().parents[2]/'facebook_token.txt').read_text('utf-8-sig').strip()
+    ig = graph(token,'me',fields='instagram_business_account')['instagram_business_account']['id']
+    if not ig.isdigit() or graph(token,ig,fields='username').get('username')!=ACCOUNT:
+        raise ValueError('Conta inesperada')
+    return token, ig
+
+
+def prepare_game(engine, gid, *, worker=False):
     g = engine.details(engine.game(gid))
     item = engine.state['games'][gid]
-    if (engine.busy or item.get('state')!='generated' or not item.get('file')
+    if ((engine.busy and not worker) or item.get('state')!='generated' or not item.get('file')
             or engine.pair(g) in engine.published() or item.get('video') not in g['videos']
             or not all(g.get(k) for k in ('year','platform','publisher','developer'))):
         raise ValueError('Short indisponível ou ficha incompleta')
-    token = (Path(__file__).resolve().parents[2]/'facebook_token.txt').read_text('utf-8-sig').strip()
-    ig = graph(token,'me',fields='instagram_business_account')['instagram_business_account']['id']
+    token, ig = credentials()
     return prepare(token,ig,engine.output_path(item['file']),engine.caption(g),
                    engine.HOME/'cloudflared.exe',engine.HOME/f'trial-preview-{gid}.json')
 
