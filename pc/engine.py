@@ -245,8 +245,14 @@ def run(action,data):
     if action=='random':
         # Older channel matches only affect random draws, never project progress.
         used.update(pair(g) for g in GAMES if g['id'] in state.get('prior_channel_matches',{}))
-        pool=[g for g in GAMES if g['videos'] and pair(g) not in used and not state['games'].get(g['id'],{}).get('file')]
-        if not pool:raise ValueError('Nenhum gameplay disponível para sorteio.')
+        used.update(pair(g) for g in GAMES if state['games'].get(g['id'],{}).get('file'))
+        pool=[g for g in GAMES if g['videos'] and pair(g) not in used]
+        if not pool:
+            approved=state.get('trailers',{})
+            pool=[with_trailer(g) for g in GAMES if not g['videos']
+                  and approved.get(g['id'],{}).get('confirmed_at') and pair(g) not in used]
+        if not pool:
+            raise ValueError('Sem jogos disponíveis no canal ou trailers autorizados. Em Listas, escolha um jogo sem gameplay e toque em Buscar trailers oficiais.')
         g=random.choice(pool)
     else:g=game(data['id'])
     k=g['id']

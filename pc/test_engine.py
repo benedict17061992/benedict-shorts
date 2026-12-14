@@ -55,6 +55,25 @@ class ShortsTests(unittest.TestCase):
             e.run('random', {})
         self.assertEqual(e.state['selected'], '1')
 
+    def test_channel_before_trailers(self):
+        e=self.e
+        e.state['trailers']={'2':dict(video='12345678901',channel='Xbox',confirmed_at=1)}
+        e.state['games']['0']=dict(state='published')
+        with patch.object(e.threading,'Thread') as thread, patch.object(e.random,'choice',side_effect=lambda pool:pool[-1]):
+            e.run('random',{})
+            self.assertEqual(e.state['selected'],'1')
+            e.busy=False
+            e.state['games']['1']=dict(file='ready.mp4')
+            e.run('random',{})
+            self.assertEqual(e.state['selected'],'2')
+            self.assertEqual(thread.call_args.kwargs['args'][0]['credit'],'Xbox')
+            e.busy=False
+            del e.state['trailers']['2']['confirmed_at']
+            with self.assertRaises(ValueError):e.run('random',{})
+            e.state['trailers']['2']['confirmed_at']=1
+            e.state['games']['2']=dict(state='published')
+            with self.assertRaises(ValueError):e.run('random',{})
+
     def test_delete(self):
         e = self.e
         a, b = [e.CACHE / (v+'.mkv') for v in self.g['videos']]
