@@ -170,7 +170,7 @@ def snapshot():
     for item in GAMES:
         g=details(item)
         info=state['games'].get(g['id'],{})
-        rows.append(dict(id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g) if g['videos'] else '',done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
+        rows.append(dict(id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
     return rows
 
 KEY=HOME/'panel.key'
