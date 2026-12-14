@@ -87,7 +87,7 @@ def caption(g):
 def render(g,alternate,keep_start=False):
     global busy
     try:
-        src=source(g,alternate);duration=probe(src)
+        src=source(g,alternate or keep_start);duration=probe(src)
         info=state["games"].get(g["id"],{})
         span=max(0,duration-65)
         start=random.uniform(0,span)
@@ -103,7 +103,11 @@ def render(g,alternate,keep_start=False):
             try:
                 with urllib.request.urlopen(g["cover"],timeout=15) as r:cover.write_bytes(r.read())
             except OSError:pass
-        background(g,cover if cover.exists() else None,work/"bg.ppm")
+        if not cover.exists():
+            import covers
+            log('Buscando capa de '+g['name'])
+            cover=covers.resolve(g)
+        background(g,cover,work/"bg.ppm")
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
         cmd=[FF,"-y","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(src),"-loop","1","-framerate","60","-i","bg.ppm"]
@@ -129,7 +133,7 @@ def render(g,alternate,keep_start=False):
             tmp.replace(OUT/name)
             state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"source_file":src.name,"state":"generated"}
             write(STATE,state)
-        log("Short pronto • "+g["name"])
+        log("Short pronto • "+g["name"]+(" • capa indisponível" if not cover else ""))
     except Exception as e:log("Erro: "+str(e))
     finally:
         with lock:busy=False
