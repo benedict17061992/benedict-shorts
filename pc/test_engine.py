@@ -176,6 +176,34 @@ class ShortsTests(unittest.TestCase):
         e.run('delete',self.g)
         self.assertEqual(e.gallery.manifest(e.state['games'],e.output_path)['removed'],['0'])
 
+    def test_trailer(self):
+        import trailers, audit
+        e=self.e
+        g=e.game('2')
+        g['platform']='PS3'
+        item=trailers.candidate(g,dict(channel_id=next(iter(trailers.CHANNELS)),title='Example Gameplay Trailer PS3',id='12345678901'))
+        self.assertIsNone(trailers.candidate(g,dict(item,id=item['video'],title='Example 2 Trailer PS3')))
+        self.assertIsNone(trailers.candidate(g,dict(item,id=item['video'],title='Example Trailer PS5')))
+        audit.save(e.HOME/'trailers/2.json',dict(name=g['name'],platform='PS3',items=[item]))
+        data=dict(id='2',video=item['video'])
+        with self.assertRaises(ValueError):e.run('authorizeTrailer',data)
+        e.run('authorizeTrailer',dict(data,confirmed=True))
+        self.assertIn('Credit: PlayStation',e.caption(e.details(e.game('2'))))
+        e.run('removeTrailer',data)
+        self.assertFalse(e.game('2')['videos'])
+
+    def test_audit(self):
+        import audit, trailers
+        e=self.e
+        self.assertEqual(e.details(self.g)['year'],'')
+        self.assertNotIn('1995',e.snapshot()[0]['caption'])
+        values,why=audit.decide({'a':dict(year='1995',publisher='EA'),'b':dict(year='1996',publisher='Electronic Arts')})
+        self.assertEqual(values['publisher'],'Electronic Arts')
+        self.assertEqual(why['year'],'divergente')
+        self.assertNotEqual(audit.key('Example II'),audit.key('Example II Remastered'))
+        self.assertIsNone(trailers.candidate(self.g,dict(channel_id='fake',title='Example Gameplay Trailer PS1',id='12345678901')))
+        self.assertFalse(e.catalog.merge([dict(self.g,platform='Mobile')],[]))
+
     def test_media(self):
         e = self.e
         for duration in (2, 90):

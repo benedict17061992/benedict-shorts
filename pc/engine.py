@@ -1,4 +1,4 @@
-import gallery, gzip, catalog, re, hmac
+import trailers, gallery, gzip, catalog, re, hmac, audit
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +29,8 @@ def write(p,value):
     revision=secrets.token_hex(8)
 WIKI=read(HOME/'wikipedia.json',[])
 GAMES=catalog.merge(GAMES,WIKI)
+AUDITOR=audit.Auditor(HOME)
+AUDITOR.build(GAMES,WIKI,save_report=__name__=='__main__')
 config=read(CONF,{})
 OUT=Path(config["output"])
 FF=shutil.which("ffmpeg");PROBE=shutil.which("ffprobe")
@@ -44,8 +46,15 @@ if state.get("selected") not in {g["id"] for g in GAMES}:
     state["selected"]=next((g["id"] for g in GAMES if g["id"] in state["games"]),GAMES[0]["id"])
 lock=threading.RLock()
 status="Pronto.";busy=False;token=secrets.token_urlsafe(32)
+def with_trailer(g):
+    item=state.get('trailers',{}).get(g['id'])
+    if item and not g['videos']:
+        return dict(g,videos=[item['video']],credit=item['channel'])
+    return g
+
 def game(gid):
-    return next(g for g in GAMES if g["id"]==gid)
+    return with_trailer(next(g for g in GAMES if g['id']==gid))
+
 def log(text):
     global status
     with lock:status=text
@@ -82,6 +91,7 @@ def source(g,alternate):
 
 def caption(g):
     title = ' - '.join(filter(None, (g['name'], g['platform'], g['year'])))
+    if g.get('credit'):title+='\nCredit: '+g['credit']
     return f"{title}\n\n#{g['tag']} #Gameplay "
 
 def short_name(g):
@@ -112,6 +122,8 @@ def unique_name(g):
 def render(g,alternate,keep_start=False):
     global busy
     try:
+        log('Conferindo dados de '+g['name'])
+        g=details(g,True)
         src=source(g,alternate or keep_start);duration=probe(src)
         info=state["games"].get(g["id"],{})
         span=max(0,duration-65)
@@ -120,6 +132,9 @@ def render(g,alternate,keep_start=False):
             if not span:raise ValueError("O vídeo inteiro já foi usado.")
             previous=info.get('start',0)
             if abs(start-previous)<min(15,span/3):start=span if previous<span/2 else 0
+        if g.get('credit') and not keep_start:
+            log('Analisando movimento e cortes do trailer')
+            start=trailers.best_start(FF,src,duration,info.get('start') if alternate else None)
         if keep_start:start=info["start"]
         from layout import background
         work=HOME/"render";work.mkdir(exist_ok=True)
@@ -165,13 +180,18 @@ def render(g,alternate,keep_start=False):
     finally:
         with lock:busy=False
 
-def details(g):
+def details(g,refresh=False):
+    edits=state.get('metadata',{}).get(g['id'],{})
+    g=AUDITOR.apply(dict(g,name=edits.get('name',g['name'])),refresh)
+    if 'audit' in g:
+        g['audit']={f:'manual' if edits.get(f) else v for f,v in g['audit'].items()}
+        g['sources']=AUDITOR.reports[g['id']]['sources']
     if 'TpIGQbdUV-E' in g['videos']:
-        g=dict(g,publisher='Sony Computer Entertainment',developer='SingleTrac',cover='https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation/master/Named_Boxarts/Twisted%20Metal%20(USA).png')
-    return {**g,**state.get('metadata',{}).get(g['id'],{})}
+        g=dict(g,cover='https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation/master/Named_Boxarts/Twisted%20Metal%20(USA).png')
+    return {**g,**{k:v for k,v in edits.items() if v}}
 
 def pair(g):
-    return g['platform'],catalog.identity(details(g)['name'])
+    return g['platform'],catalog.identity(state.get('metadata',{}).get(g['id'],{}).get('name',g['name']))
 
 def published():
     return {(v['platform'],v['identity']) for v in state['games'].values()
@@ -231,7 +251,23 @@ def run(action,data):
     else:g=game(data['id'])
     k=g['id']
     info=state['games'].setdefault(k,{})
-    if action in ('random','generate','alternate'):
+    if action=='authorizeTrailer':
+        if g['videos'] or info.get('file') or data.get('confirmed') is not True:
+            raise ValueError('Seleção indisponível.')
+        file=HOME/'trailers'/(k+'.json')
+        cache=read(file,{})
+        if cache.get('name')!=details(g)['name'] or cache.get('platform')!=g['platform']:
+            raise ValueError('Refaça a busca para este jogo.')
+        item=next((i for i in cache['items'] if i['video']==data['video']),None)
+        if not item or not trailers.candidate(details(g),dict(item,id=item['video'])) or trailers.CHANNELS.get(item['channel_id'])!=item['channel']:
+            raise ValueError('Canal não reconhecido.')
+        state.setdefault('trailers',{})[k]=dict(item,confirmed_at=time.time())
+        log('Trailer selecionado. Permissão informada pelo usuário.')
+    elif action=='removeTrailer':
+        if info.get('file') or originals(g):raise ValueError('Remova os arquivos antes de trocar a fonte.')
+        state.get('trailers',{}).pop(k,None)
+        log('Trailer desvinculado.')
+    elif action in ('random','generate','alternate'):
         if not g['videos']:raise ValueError('Sem gameplay do canal nesta plataforma.')
         if pair(g) in used:raise ValueError('Jogo já publicado nesta plataforma.')
         if action=='alternate' and not info.get('file'):raise ValueError('Gere o Short primeiro.')
@@ -240,10 +276,13 @@ def run(action,data):
         write(STATE,state)
         busy=True
         log('Preparando '+details(g)['name'])
-        threading.Thread(target=render,args=(details(g),action=='alternate'),daemon=True).start()
+        threading.Thread(target=render,args=(g,action=='alternate'),daemon=True).start()
         return
-    if action=='finish':
+    elif action=='finish':
         return finish(g,info,data)
+    if action in ('authorizeTrailer','removeTrailer'):
+        write(STATE,state)
+        return
     if info.get('cleanup') and action!='undo':
         raise ValueError('Conclua a exclusão pendente ou desfaça a conclusão.')
     if action=='original':
@@ -273,7 +312,14 @@ def run(action,data):
     elif action=='edit':
         values={key:data[key].strip()[:120] for key in ('name','year','publisher','developer')}
         if not any(c.isalnum() for c in values['name']) or (values['year'] and not re.fullmatch('[0-9]{4}',values['year'])):raise ValueError('Confira nome e ano.')
-        state.setdefault('metadata',{})[k]=values
+        previous=details(g)
+        edits=state.setdefault('metadata',{}).setdefault(k,{})
+        if values['name']!=previous['name']:
+            if g.get('credit'):raise ValueError('Desvincule o trailer antes de renomear.')
+            edits.clear()
+            edits['name']=values['name']
+        for field in audit.FIELDS:
+            if values[field]!=previous[field]:edits[field]=values[field]
         if info.get('state')=='published':info['identity']=pair(g)[1]
         log('Dados salvos. Usados na próxima renderização.')
     else:raise ValueError('Comando inválido.')
@@ -284,11 +330,11 @@ def snapshot():
     rows=[]
     cached={p.stem for p in CACHE.iterdir() if p.suffix.lower() in ('.mkv','.mp4','.webm','.mov')}
     for item in GAMES:
-        g=details(item)
+        g=details(with_trailer(item))
         info=state['games'].get(g['id'],{})
         video=info.get('video')
         original=video in cached if video else len(cached.intersection(g['videos']))==1
-        rows.append(dict(file=info.get("file"),cleanup=bool(info.get("cleanup")),original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
+        rows.append(dict(file=info.get("file"),cleanup=bool(info.get("cleanup")),original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),credit=g.get('credit'),canSearch=not item['videos'] and g['platform'] in trailers.SYSTEMS,wiki=g.get('wiki',''),caption=caption(g),audit=g.get('audit'),sources=g.get('sources'),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
     return rows
 
 KEY=HOME/'panel.key'
@@ -351,6 +397,12 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers['Content-Length'])
             if not 0<n<=4096:raise ValueError('Pedido inválido.')
             data=json.loads(self.rfile.read(n))
+            if self.path=='/trailers':
+                with lock:
+                    g=details(game(data['id']))
+                    if g['videos']:raise ValueError('Este jogo já tem vídeo.')
+                try:return self.reply(dict(items=trailers.search(HOME,g)))
+                except (OSError,subprocess.SubprocessError):raise ValueError('Busca indisponível. Tente novamente.')
             with lock:
                 if self.path=='/gallery-code':
                     return self.reply({'code':phone.issue()})
@@ -363,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
 
 def update_catalog():
-    global revision
+    global revision,AUDITOR
     if time.time()-CAT.stat().st_mtime<86400:return
     try:
         catalog.refresh(CAT)
@@ -371,7 +423,12 @@ def update_catalog():
         with lock:
             known={g['id']:g for g in GAMES if g['videos']}
             known.update({g['id']:g for g in additions})
-            GAMES[:]=catalog.merge(known.values(),WIKI)
+        merged=catalog.merge(known.values(),WIKI)
+        checked=audit.Auditor(HOME)
+        checked.build(merged,WIKI)
+        with lock:
+            GAMES[:]=merged
+            AUDITOR=checked
             revision=secrets.token_hex(8)
     except Exception as exc:
         (HOME/'refresh.log').write_text(str(exc),encoding='utf8')

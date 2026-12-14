@@ -56,4 +56,5 @@ def merge(videos,records):
         g['wiki']=page
         for k,v in [('year',year),('publisher',publisher),('developer',developer)]:
             if not g.get(k):g[k]=v
-    return sorted(result.values(),key=lambda g:(g['platform'],identity(g['name'])))
+    return sorted((g for g in result.values() if g['platform'].casefold()!='mobile'),
+                  key=lambda g:(g['platform'],identity(g['name'])))
