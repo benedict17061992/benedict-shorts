@@ -127,7 +127,7 @@ def render(g,alternate,keep_start=False):
             if not alternate and not keep_start and (OUT/name).exists():
                 raise ValueError("Já existe um Short com esse nome. Arquivo preservado.")
             tmp.replace(OUT/name)
-            state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"state":"generated"}
+            state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"source_file":src.name,"state":"generated"}
             write(STATE,state)
         log("Short pronto • "+g["name"])
     except Exception as e:log("Erro: "+str(e))
@@ -146,6 +146,45 @@ def published():
     return {(v['platform'],v['identity']) for v in state['games'].values()
             if v.get('state')=='published' and 'identity' in v} | {
             pair(g) for g in GAMES if state['games'].get(g['id'],{}).get('state')=='published'}
+
+def finish(g,info,data):
+    key=g['id']
+    filename=key+'.mp4'
+    video=info.get('video')
+    if data.get('revision')!=revision or data.get('file')!=filename:
+        raise ValueError('Atualize o painel e confira o Short selecionado.')
+    if info.get('file')!=filename or not video or video not in g['videos']:
+        raise ValueError('Não foi possível confirmar os arquivos deste Short.')
+    if not OUT.is_dir() or not CACHE.is_dir():
+        raise ValueError('Pasta indisponível. Tente novamente.')
+    if any(k!=key and v.get('file') and v.get('video')==video
+           for k,v in state['games'].items()):
+        raise ValueError('Este original também é usado em outro Short. Use a opção de manter os arquivos.')
+    paths=[p for p in originals(g) if p.stem==video]
+    if info.get('source_file'):
+        paths=[p for p in paths if p.name==info['source_file']]
+    if len(paths)>1:
+        raise ValueError('Há mais de um original possível. Arquivos preservados.')
+    targets=[OUT/filename,*paths]
+    if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in targets):
+        raise ValueError('Arquivo inesperado. Exclusão cancelada.')
+    # Commit the checklist before removing any media. A failed cleanup can be retried.
+    record=dict(info,state='published',platform=g['platform'],identity=pair(g)[1],cleanup=True)
+    state['games'][key]=record
+    try:
+        write(STATE,state)
+    except Exception:
+        state['games'][key]=info
+        raise
+    try:
+        for path in targets:path.unlink(missing_ok=True)
+    except OSError:
+        log('Concluído • exclusão pendente. Feche o vídeo e toque em Tentar exclusão novamente.')
+        return
+    record.pop('file')
+    record.pop('cleanup')
+    write(STATE,state)
+    log('Concluído • '+details(g)['name']+' • original e Short removidos da pasta local e sincronizada.')
 
 def run(action,data):
     global busy
@@ -171,6 +210,10 @@ def run(action,data):
         log('Preparando '+details(g)['name'])
         threading.Thread(target=render,args=(details(g),action=='alternate'),daemon=True).start()
         return
+    if action=='finish':
+        return finish(g,info,data)
+    if info.get('cleanup') and action!='undo':
+        raise ValueError('Conclua a exclusão pendente ou desfaça a conclusão.')
     if action=='original':
         path=selected_original(g)
         if not path:raise ValueError('Nenhum original identificado para este Short.')
@@ -190,6 +233,8 @@ def run(action,data):
         ids={item['id'] for item in GAMES if pair(item)==pair(g)}
         for key,record in state['games'].items():
             if key in ids or (record.get('platform'),record.get('identity'))==pair(g):
+                if record.pop('cleanup',False) and not (OUT/(key+'.mp4')).exists():
+                    record.pop('file',None)
                 record['state']='generated' if record.get('file') else ''
         log('Marcação removida.')
     elif action=='edit':
@@ -210,7 +255,7 @@ def snapshot():
         info=state['games'].get(g['id'],{})
         video=info.get('video')
         original=video in cached if video else len(cached.intersection(g['videos']))==1
-        rows.append(dict(original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
+        rows.append(dict(file=info.get("file"),cleanup=bool(info.get("cleanup")),original=original,id=g['id'],name=g['name'],platform=g['platform'],year=g['year'],publisher=g['publisher'],developer=g['developer'],video=bool(g['videos']),wiki=g.get('wiki',''),caption=caption(g),done=pair(g) in used,marked=pair(g) in used,ready=bool(info.get('file'))))
     return rows
 
 KEY=HOME/'panel.key'

@@ -70,6 +70,47 @@ class ShortsTests(unittest.TestCase):
         self.assertFalse((e.OUT/'0.mp4').exists())
         self.assertIn(e.pair(self.g),e.published())
 
+    def prepare_finish(self):
+        e=self.e
+        e.state['games']['0']=dict(file='0.mp4',video='sourceB',state='generated')
+        for path in (e.CACHE/'sourceA.mkv',e.CACHE/'sourceB.mkv',e.OUT/'0.mp4',e.OUT/'1.mp4'):
+            path.touch()
+        return dict(id='0',file='0.mp4',revision=e.revision)
+
+    def test_finish(self):
+        e=self.e
+        data=self.prepare_finish()
+        for bad in (dict(data,revision='stale'),dict(data,file='1.mp4')):
+            with self.assertRaises(ValueError):e.run('finish',bad)
+        with patch.object(e,'write',side_effect=OSError):
+            with self.assertRaises(OSError):e.run('finish',data)
+        self.assertTrue((e.OUT/'0.mp4').exists())
+        self.assertFalse(e.published())
+        e.run('finish',data)
+        e.state=e.read(e.STATE,{})
+        self.assertEqual(e.published(),{e.pair(self.g)})
+        self.assertEqual(list(e.CACHE.iterdir()),[e.CACHE/'sourceA.mkv'])
+        self.assertEqual(list(e.OUT.iterdir()),[e.OUT/'1.mp4'])
+        with self.assertRaises(ValueError):e.run('generate',self.g)
+
+    def test_finish_retry(self):
+        e=self.e
+        data=self.prepare_finish()
+        with patch.object(Path,'unlink',side_effect=PermissionError):
+            e.run('finish',data)
+        self.assertTrue(e.state['games']['0']['cleanup'])
+        e.run('finish',dict(data,revision=e.revision))
+        self.assertFalse(e.state['games']['0'].get('cleanup'))
+        self.assertFalse((e.OUT/'0.mp4').exists())
+
+    def test_shared_original(self):
+        e=self.e
+        data=self.prepare_finish()
+        e.state['games']['1']=dict(file='1.mp4',video='sourceB')
+        with self.assertRaises(ValueError):e.run('finish',data)
+        self.assertTrue((e.CACHE/'sourceB.mkv').exists())
+        self.assertTrue((e.OUT/'0.mp4').exists())
+
     def test_media(self):
         e = self.e
         for duration in (2, 90):

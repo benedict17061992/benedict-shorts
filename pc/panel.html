@@ -3,6 +3,7 @@
 <style>
 *{box-sizing:border-box}body{margin:32px auto;padding:0 18px;max-width:560px;font:16px system-ui;background:#101418;color:#f3f6fa}h1{letter-spacing:-1.5px}small,summary,#status{color:#94e4cf}button,input,select,pre{display:block;width:100%;font:inherit;background:#202830;color:inherit;border:1px solid #35424d;border-radius:12px;padding:13px;margin:8px 0}button,summary{cursor:pointer}button:disabled{opacity:.45}button:first-of-type#generate{background:#96f1ca;color:#112b24;font-weight:bold}pre{white-space:pre-wrap;font-size:14px}details{margin:18px 0}summary{padding:8px 0}footer{display:flex;gap:8px;color:#ffb4aa}h2{overflow-wrap:anywhere}
 [hidden]{display:none!important}pre{overflow-wrap:anywhere;user-select:text}#stats{display:flex;gap:6px}#stats button{font-size:13px;padding:12px 2px}#stats strong{display:block;font-size:21px;color:#96f1ca}#list{max-height:340px;overflow-y:auto}#list button{display:block;text-align:left;margin:5px 0;overflow-wrap:anywhere}#list button.active{border-color:#96f1ca}#list small{display:block;margin-top:5px}#caption{margin-top:6px}#mark{border-color:#96f1ca}#title{margin:14px 0 4px}body{margin-top:16px}h1{margin:6px 0}#status{margin:8px 0}
+#finish{font-weight:bold;color:#101418;background:#96f1ca}#cleanupNote{display:block;overflow-wrap:anywhere;line-height:1.45;color:#c6cdd4}
 </style>
 <small>BENEDICTPLAYS • 9:16 / 60 FPS</small><h1>Benedict Shorts</h1>
 <p id="status">Conectando…</p>
@@ -17,6 +18,8 @@
 <button onclick="send('edit')">Salvar dados</button></details>
 
 <small>Texto para publicação</small><p id="yearNote" hidden>Ano não identificado. Você pode preencher em Editar dados.</p><pre id="caption"></pre><button id="copy" onclick="copyText()">Copiar texto</button>
+<button id="finish" hidden onclick="finishShort()">Concluir e excluir vídeos</button>
+<small id="cleanupNote" hidden></small>
 <button id="mark" onclick="send(current().marked?'undo':'publish')"></button>
 <button id="alternate" onclick="send('alternate')">Trocar trecho</button><button id="manual" onclick="send('generate')">Gerar seleção</button><footer><button id="original" onclick="removeFile('original')">Excluir original</button><button id="delete" onclick="removeFile('delete')">Excluir Shorts</button></footer>
 </div><section id="lists"><h2>Listas</h2><p>Escolha um jogo para ver o texto e atualizar o checklist.</p>
@@ -65,11 +68,16 @@ function draw(){
  $('yearNote').hidden=!!g.year
  $('copy').textContent='Copiar texto'
  fields.forEach(k=>$(k).value=g[k])
- $('mark').textContent=g.done?'Desfazer conclusão':'Marcar como concluído'
+ $('finish').hidden=!g.ready
+ $('finish').disabled=busy
+ $('finish').textContent=g.cleanup?'Tentar exclusão novamente':g.done?'Excluir vídeos deste Short':'Concluir e excluir vídeos'
+ $('cleanupNote').hidden=!g.file
+ $('cleanupNote').textContent=g.cleanup?'Exclusão incompleta. Feche o vídeo e tente novamente.':'Se baixou uma cópia no celular, exclua em Downloads: '+g.file
+ $('mark').textContent=g.done?'Desfazer conclusão':g.ready?'Só concluir e manter os vídeos':'Marcar como concluído'
  $('mark').disabled=busy
  $('alternate').disabled=busy||!g.ready||g.done
- $('original').disabled=busy||!g.original
- $('delete').disabled=busy||!g.ready
+ $('original').disabled=busy||g.cleanup||!g.original
+ $('delete').disabled=busy||g.cleanup||!g.ready
 }
 let page=0
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
@@ -130,12 +138,22 @@ async function refresh(full=false){
  if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('button:not(#next):not(#prev)').forEach(b=>b.disabled=busy);draw()}
  }catch(e){$('status').textContent=e.message}
 }
+function finishShort(){
+ const g=current()
+ if(!g||!g.ready||busy||sending)return
+ const msg=[g.name+' · '+g.platform,'',
+  'Marcar como concluído e excluir o original usado no notebook e o MP4 da pasta sincronizada?',
+  g.file,'','A exclusão será sincronizada pelo Drive. Uma cópia baixada no celular precisa ser apagada em Downloads.',
+  'Desfazer a conclusão não recupera os vídeos.'].join('\n')
+ if(confirm(msg))send('finish')
+}
 async function send(action){
  if(!loaded||busy||sending)return
  sending=true
  try{
- const j=await request('/command',{action,revision,id:selected,...Object.fromEntries(fields.map(k=>[k,$(k).value]))})
+ const j=await request('/command',{action,revision,id:selected,file:current()?.file,...Object.fromEntries(fields.map(k=>[k,$(k).value]))})
  if(action==='random')selected=j.selected
+ if(action==='finish')$('status').scrollIntoView()
  await refresh(true)
  }catch(e){alert(e.message)}finally{sending=false}
 }
