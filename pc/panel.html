@@ -78,7 +78,15 @@ details button,details input{margin:4px 0 10px}
 <label>Distribuidora<input id="publisher"></label><label>Desenvolvedor<input id="developer"></label>
 <button onclick="send('edit')">Salvar dados</button>
 <p><a id="wiki" target="_blank" rel="noopener">Fonte · Wikipédia</a></p></details>
-</div></section>
+</div>
+<details id="phone"><summary>Sincronizar celular</summary>
+<p id="contact"></p>
+<p>Instale o <a href="https://github.com/benedict17061992/benedict-shorts/releases/download/android-v5/BenedictShorts.apk" rel="noreferrer">Benedict Shorts 0.5</a> e mantenha o Tailscale conectado.</p>
+<p>O app salva os Shorts em Movies/Benedict Shorts e remove suas próprias cópias quando você exclui o vídeo no painel.</p>
+<button onclick="pairPhone()">Gerar código de pareamento</button>
+<p id="pin" role="status"></p>
+<small>Digite o código no aplicativo. Um novo pareamento substitui o anterior.</small>
+</details></section>
 <section id="lists" hidden>
 <div id="stats"><button onclick="showStage('Pendente')"><strong id="pending">…</strong>Pendentes</button><button onclick="showStage('Pronto')"><strong id="ready">…</strong>Prontos</button><button onclick="showStage('Concluído')"><strong id="done">…</strong>Concluídos</button></div>
 <input id="search" type="search" placeholder="Pesquisar jogo ou ano">
@@ -216,6 +224,8 @@ async function refresh(full=false){
  if(!j.games&&(revision!==j.revision||busy&&!j.busy))return refresh(true)
  $('status').textContent=['Pronto.','Pronto'].includes(j.status)?'':j.status
  $('status').hidden=!$('status').textContent
+ $('contact').textContent=j.lastContact?'Última consulta do app · '+new Date(j.lastContact*1000).toLocaleString('pt-BR'):j.paired?'Pareado · aguardando contato do aplicativo':'Celular ainda não pareado'
+ if(j.lastContact&&j.lastContact>=pinTime&&pinTime){$('pin').textContent='';pinTime=0}
  if(j.games){
  if(loaded&&j.selected!==lastSelected)selected=j.selected
  lastSelected=j.selected
@@ -231,12 +241,22 @@ async function refresh(full=false){
  if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('#home button:not(#copy)').forEach(b=>b.disabled=busy);draw()}
  }catch(e){$('status').hidden=false;$('status').textContent=e.message}
 }
+let pinTimer,pinTime=0
+async function pairPhone(){
+ try{
+  const result=await request('/gallery-code',{})
+  pinTime=Date.now()/1000
+  $('pin').textContent=result.code+' · válido por 5 minutos'
+  clearTimeout(pinTimer)
+  pinTimer=setTimeout(()=>$('pin').textContent='',300000)
+ }catch(e){$('pin').textContent=e.message}
+}
 function finishShort(){
  const g=current()
  if(!g||!g.ready||busy||sending)return
  const msg=[g.name+' · '+g.platform,'',
   'Marcar como concluído e excluir o original usado no notebook e o MP4 da pasta sincronizada?',
-  g.file,'','A exclusão será sincronizada pelo Drive. Uma cópia baixada no celular precisa ser apagada em Downloads.',
+  g.file,'','O Drive e o app pareado removerão suas cópias na próxima sincronização. Downloads manuais ficam no celular.',
   'Desfazer a conclusão não recupera os vídeos.'].join('\n')
  if(confirm(msg))send('finish')
 }

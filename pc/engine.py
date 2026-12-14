@@ -1,4 +1,4 @@
-import gzip, catalog, re, hmac
+import gallery, gzip, catalog, re, hmac
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -213,6 +213,7 @@ def finish(g,info,data):
         log('Concluído • exclusão pendente. Feche o vídeo e toque em Tentar exclusão novamente.')
         return
     record.pop('file')
+    record['removed']=True
     record.pop('cleanup')
     write(STATE,state)
     log('Concluído • '+details(g)['name']+' • original e Short removidos da pasta local e sincronizada.')
@@ -255,6 +256,7 @@ def run(action,data):
         if not OUT.is_dir():raise ValueError('Pasta de saída indisponível.')
         output_path(info['file']).unlink(missing_ok=True)
         info.pop('file',None)
+        info['removed']=True
         if info.get('state')!='published':info['state']=''
         log('Short excluído.')
     elif action=='publish':
@@ -293,7 +295,32 @@ KEY=HOME/'panel.key'
 if not KEY.exists():KEY.write_text(secrets.token_urlsafe(32))
 token=KEY.read_text().strip()
 PAGE=Path(__file__).with_name('panel.html').read_text(encoding='utf8')
+phone=gallery.Gallery(HOME)
 class Handler(BaseHTTPRequestHandler):
+    def sync_get(self):
+        auth=self.headers.get('X-Sync-Key','')
+        with lock:
+            if self.path=='/sync/pair':
+                key=phone.exchange(auth)
+                return self.reply(dict(key=key) if key else {},200 if key else 403)
+            if not phone.valid(auth):return self.reply({},403)
+            if self.path=='/sync/list':
+                phone.last_contact=int(time.time())
+                return self.reply(gallery.manifest(state['games'],output_path))
+            match=re.fullmatch(r'/sync/file/([a-z0-9]+)/([0-9a-f]{64})',self.path)
+            if not match:return self.reply({},404)
+            k,sha=match.groups()
+            entry=gallery.item(k,state['games'].get(k,{}),output_path)
+            if not entry or sha!=entry['sha']:return self.reply({},404)
+            stream=output_path(entry['name']).open('rb')
+        with stream:
+            self.send_response(200)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Type','video/mp4')
+            self.send_header('Content-Length',str(entry['size']))
+            self.end_headers()
+            shutil.copyfileobj(stream,self.wfile,256*1024)
+
     def reply(self,obj,code=200,html=False):
         body=(obj if html else json.dumps(obj)).encode()
         self.send_response(code)
@@ -310,10 +337,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         host=self.server.server_address[0]
         if self.headers.get('Host') not in (host+':8765',*(['localhost:8765'] if host=='127.0.0.1' else [])):return self.reply({},403)
+        if self.path.startswith('/sync/'):return self.sync_get()
         if self.path=='/':return self.reply(PAGE.replace('LOCAL_KEY',token if host=='127.0.0.1' else ''),html=True)
         if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
         with lock:
-            result=dict(revision=revision,status=status,busy=busy,selected=state['selected'])
+            result=dict(paired=bool(phone.key),lastContact=phone.last_contact,revision=revision,status=status,busy=busy,selected=state['selected'])
             if self.path=='/list':result['games']=snapshot()
         self.reply(result)
 
@@ -324,6 +352,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=4096:raise ValueError('Pedido inválido.')
             data=json.loads(self.rfile.read(n))
             with lock:
+                if self.path=='/gallery-code':
+                    return self.reply({'code':phone.issue()})
+                if self.path!='/command':return self.reply({},404)
                 if data.get('revision',revision)!=revision:
                     return self.reply(dict(error='A lista mudou. Confira o jogo e tente novamente.'),409)
                 run(data['action'],data)

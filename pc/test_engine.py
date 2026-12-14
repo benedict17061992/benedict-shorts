@@ -127,6 +127,55 @@ class ShortsTests(unittest.TestCase):
         self.assertFalse((e.OUT/name).exists())
         self.assertTrue((e.OUT/'1.mp4').exists())
 
+    def test_gallery(self):
+        import threading
+        import requests
+        import hashlib
+        e=self.e
+        data=self.prepare_finish()
+        target=e.OUT/'0.mp4'
+        content=os.urandom(530000)
+        target.write_bytes(content)
+        with e.ThreadingHTTPServer(('127.0.0.1',0),e.Handler) as server:
+            t=threading.Thread(target=server.serve_forever,daemon=True)
+            t.start()
+            try:
+                base='http://127.0.0.1:'+str(server.server_port)
+                session=requests.Session()
+                session.trust_env=False
+                session.headers['Host']='127.0.0.1:8765'
+                self.assertEqual(session.get(base+'/sync/list').status_code,403)
+                pin=session.post(base+'/gallery-code',json={},headers={'X-Key':e.token}).json()['code']
+                auth={'X-Sync-Key':pin}
+                key=session.get(base+'/sync/pair',headers=auth).json()['key']
+                self.assertEqual(session.get(base+'/sync/pair',headers=auth).status_code,403)
+                session.headers['X-Sync-Key']=key
+                self.assertEqual(session.get(base+'/list').status_code,403)
+                def manifest():return session.get(base+'/sync/list').json()
+                items=manifest()['files']
+                self.assertEqual(len(items),1)
+                url=base+'/sync/file/0/'+items[0]['sha']
+                self.assertEqual(session.get(url).content,content)
+                self.assertEqual(items[0]['sha'],hashlib.sha256(content).hexdigest())
+                target.write_bytes(b'new clip')
+                self.assertEqual(session.get(url).status_code,404)
+                self.assertNotEqual(items,manifest()['files'])
+                e.run('finish',data)
+                self.assertEqual(manifest(),dict(files=[],removed=['0']))
+                self.assertTrue((e.OUT/'1.mp4').exists())
+            finally:
+                server.shutdown()
+                t.join()
+                session.close()
+
+    def test_gallery_missing_file(self):
+        e=self.e
+        self.prepare_finish()
+        (e.OUT/'0.mp4').unlink()
+        self.assertEqual(e.gallery.manifest(e.state['games'],e.output_path),dict(files=[],removed=[]))
+        e.run('delete',self.g)
+        self.assertEqual(e.gallery.manifest(e.state['games'],e.output_path)['removed'],['0'])
+
     def test_media(self):
         e = self.e
         for duration in (2, 90):
