@@ -128,7 +128,7 @@ def render(g,alternate,keep_start=False,worker=False):
         g=details(g,True)
         missing=[label for key,label in [('year','ano'),('publisher','distribuidora'),('developer','desenvolvedora'),('platform','plataforma')] if not g.get(key,'').strip()]
         if missing:raise ValueError('Dados pendentes — '+', '.join(missing)+'. Veja a auditoria.')
-        from layout import background
+        from layout import background, verify_opening
         work=HOME/"render";work.mkdir(exist_ok=True)
         cover=work/(g["id"]+".png")
         if g["cover"] and not cover.exists():
@@ -159,7 +159,7 @@ def render(g,alternate,keep_start=False,worker=False):
             start=trailers.best_start(FF,src,duration,info.get('start') if alternate else None)
         if keep_start:start=info["start"]
         background(g,cover,work/"bg.ppm")
-        filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=60[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
+        filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=fps=60:start_time=0[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
         cmd=[FF,"-y","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(src),"-loop","1","-framerate","60","-i","bg.ppm"]
         cmd+=["-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0?","-t","65","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-progress","pipe:1","-nostats",str(tmp)]
@@ -176,6 +176,7 @@ def render(g,alternate,keep_start=False,worker=False):
                         except ValueError:pass
             if proc.wait()!=0:raise RuntimeError("FFmpeg falhou. Consulte ffmpeg.log na pasta do Engine.")
         if abs(probe(tmp)-min(duration,65))>0.3:raise RuntimeError("Renderizacao incompleta.")
+        verify_opening(FF,tmp)
         name=info.get('file') if alternate or keep_start else None
         with lock:
             if not OUT.is_dir():raise ValueError("Pasta de saída indisponível")

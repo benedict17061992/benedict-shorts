@@ -147,6 +147,8 @@ class Queue:
         self.check(job)
         self.step='Enviando à Meta · '+job['label']
         e.log(self.step)
+        from layout import verify_opening
+        verify_opening(e.FF,e.output_path(e.state['games'][gid]['file']))
         receipt=trial.prepare_game(e,gid,worker=True)
         with e.lock:
             job.update(phase='ready',receipt=receipt)

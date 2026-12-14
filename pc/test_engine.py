@@ -53,7 +53,7 @@ class ShortsTests(unittest.TestCase):
         receipt=dict(account='benedictplays',ig='123',strategy='MANUAL',share_to_feed=False,
                      published=False,caption=e.caption(e.details(self.g)),container='42',
                      filename='clip.mp4',sha256=q.hashlib.sha256(b'test').hexdigest())
-        with patch.object(q.time,'time',return_value=start) as clock, patch.object(e,'render',side_effect=render), patch.object(q,'verify_media'), patch.object(q.trial,'prepare_game',return_value=receipt), patch.object(q.trial,'credentials',return_value=('token','123')), patch.object(q.trial,'graph') as api:
+        with patch.object(q.time,'time',return_value=start) as clock, patch.object(e,'render',side_effect=render), patch.object(q,'verify_media'), patch('layout.verify_opening'), patch.object(q.trial,'prepare_game',return_value=receipt), patch.object(q.trial,'credentials',return_value=('token','123')), patch.object(q.trial,'graph') as api:
             queue.tick()
             self.assertEqual(queue.data['job']['phase'],'ready')
             api.assert_not_called()
@@ -369,6 +369,20 @@ class ShortsTests(unittest.TestCase):
         self.assertNotEqual(audit.key('Example II'),audit.key('Example II Remastered'))
         self.assertIsNone(trailers.candidate(self.g,dict(channel_id='fake',title='Example Gameplay Trailer PS1',id='12345678901')))
         self.assertFalse(e.catalog.merge([dict(self.g,platform='Mobile')],[]))
+
+    def test_late_start(self):
+        import layout
+        e=self.e
+        e.state['metadata']={'1':dict(year='1995',publisher='Pub',developer='Studio')}
+        source=e.CACHE/'other.mkv'
+        subprocess.run([e.FF,'-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=30:d=1',
+                        '-f','lavfi','-i','sine=frequency=440:duration=1',
+                        '-vf','setpts=PTS+1','-c:v','libx264','-c:a','aac',str(source)],check=True)
+        self.assertTrue(e.render(e.game('1'),False),e.status)
+        out=e.OUT/'Example - PS2.mp4'
+        layout.verify_opening(e.FF,out)
+        with self.assertRaisesRegex(ValueError,'quadro 1'):
+            layout.verify_opening(e.FF,e.HOME/'render/bg.ppm')
 
     def test_media(self):
         e = self.e
