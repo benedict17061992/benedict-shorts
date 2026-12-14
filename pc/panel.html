@@ -1,35 +1,91 @@
-<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101417">
 <title>Benedict Shorts</title>
 <style>
-*{box-sizing:border-box}body{margin:32px auto;padding:0 18px;max-width:560px;font:16px system-ui;background:#101418;color:#f3f6fa}h1{letter-spacing:-1.5px}small,summary,#status{color:#94e4cf}button,input,select,pre{display:block;width:100%;font:inherit;background:#202830;color:inherit;border:1px solid #35424d;border-radius:12px;padding:13px;margin:8px 0}button,summary{cursor:pointer}button:disabled{opacity:.45}button:first-of-type#generate{background:#96f1ca;color:#112b24;font-weight:bold}pre{white-space:pre-wrap;font-size:14px}details{margin:18px 0}summary{padding:8px 0}footer{display:flex;gap:8px;color:#ffb4aa}h2{overflow-wrap:anywhere}
-[hidden]{display:none!important}pre{overflow-wrap:anywhere;user-select:text}#stats{display:flex;gap:6px}#stats button{font-size:13px;padding:12px 2px}#stats strong{display:block;font-size:21px;color:#96f1ca}#list{max-height:340px;overflow-y:auto}#list button{display:block;text-align:left;margin:5px 0;overflow-wrap:anywhere}#list button.active{border-color:#96f1ca}#list small{display:block;margin-top:5px}#caption{margin-top:6px}#mark{border-color:#96f1ca}#title{margin:14px 0 4px}body{margin-top:16px}h1{margin:6px 0}#status{margin:8px 0}
-#finish{font-weight:bold;color:#101418;background:#96f1ca}#cleanupNote{display:block;overflow-wrap:anywhere;line-height:1.45;color:#c6cdd4}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:auto;max-width:590px;padding:20px 16px 48px;font:16px/1.4 system-ui;background:#101417;color:#f4f6fa;--mint:#96f1ca}
+header,nav,.row,.heading,.entry{display:flex;align-items:center;gap:8px}
+header{justify-content:space-between;margin-bottom:16px}
+h1,h2,p,pre{margin:0}
+h1{font-size:21px;letter-spacing:-.8px}h1 span,a{color:var(--mint)}
+h2{font-size:24px;line-height:1.15;margin:12px 0 5px;overflow-wrap:anywhere}
+small,label,summary,#stage,#count,header small{font-size:14px;color:#bcc6ce}
+button,select,input{border:1px solid #37424b;background:#202830;color:inherit;border-radius:12px;font:inherit;min-height:46px;padding:10px;width:100%;min-width:0}
+button,summary{cursor:pointer}button:disabled{opacity:.44;cursor:default}
+button{font-weight:600}button:active{filter:brightness(1.18)}
+nav{padding:4px;background:#1b2228;border-radius:14px;margin-bottom:14px}
+nav button{background:none;border:none;min-height:40px;color:#bec8d0;padding:7px}
+nav button[aria-pressed=true]{background:#34414b;color:white}
+#status{font-size:14px;color:var(--mint);overflow-wrap:anywhere;margin:10px 0}
+.heading{justify-content:space-between}
+.badge{display:inline-block;border-radius:7px;padding:5px 9px;font-size:12px;font-weight:700;background:#303b46;color:#d4e0ed;white-space:nowrap}
+.ready{color:#9cf4cc;background:#184538}
+.complete{color:#fff;background:#616770}
+#selection{margin:20px 0}
+#stage{margin-bottom:17px}
+pre{background:#1b2228;border:1px solid #303941;border-radius:12px;font:15px/1.45 system-ui;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:14px;margin:6px 0 9px}
+#finish,#generate{background:var(--mint);color:#102b20;border:0}
+#finish,#mark,#options,#editor,#cleanupNote,#yearNote{margin-top:10px}
+#finish{background:#25352f;color:var(--mint);border:1px solid #467861}
+summary{padding:12px 2px}details{border-top:1px solid #303941}
+details button,details input{margin:4px 0 10px}
+#files button{color:#ffc4bd}
+#cleanupNote,#yearNote{display:block;overflow-wrap:anywhere;color:#ffc4bd}
+#stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+#stats button{font-size:12px;padding:8px 0;color:#c9d2db}
+#stats strong{display:block;font-size:19px;color:white}
+#stats button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+#stats button:last-child{background:#393d43}
+#lists .row,#source,#count{margin-top:8px}
+#count{display:block;margin:12px 0 6px}
+.entry{justify-content:space-between;text-align:left;margin:7px 0;padding:13px 11px}
+.entry span:first-child{overflow-wrap:anywhere;min-width:0}
+.entry small{display:block;margin-top:4px;font-weight:400;font-size:13px}
+.entry.finished{background:#35373c;border-color:#55585e;border-left:5px solid #aeb3ba;color:#d2d4d7}
+.finished small{color:#c2c5ca}
+.entry.active{outline:2px solid var(--mint);outline-offset:-2px}
+#mode{margin-bottom:8px}
+#pager{margin-top:12px}
+@media(max-width:365px){.row button,.entry{font-size:14px}.badge{font-size:11px}}
 </style>
-<small>BENEDICTPLAYS • 9:16 / 60 FPS</small><h1>Benedict Shorts</h1>
-<p id="status">Conectando…</p>
-<button id="generate" onclick="send('random')">Gerar Shorts</button>
-<div id="stats"><button onclick="showStage('Pendente')"><strong id="pending">…</strong>Pendentes</button><button onclick="showStage('Pronto')"><strong id="ready">…</strong>Prontos</button><button onclick="showStage('Concluído')"><strong id="done">…</strong>Concluídos</button></div>
-<button onclick="showStage('')">Ver listas por plataforma</button>
-<div id="selection" hidden><h2 id="title"></h2><small id="stage"></small>
-<p><a id="wiki" target="_blank" rel="noopener" style="color:#94e4cf">Fonte · Wikipédia</a></p>
-<details><summary>Editar dados</summary>
-<label>Jogo<input id="name"></label><label>Ano de lançamento<input id="year" inputmode="numeric"></label>
-<label>Distribuidora<input id="publisher"></label><label>Desenvolvedor<input id="developer"></label>
-<button onclick="send('edit')">Salvar dados</button></details>
-
-<small>Texto para publicação</small><p id="yearNote" hidden>Ano não identificado. Você pode preencher em Editar dados.</p><pre id="caption"></pre><button id="copy" onclick="copyText()">Copiar texto</button>
+<header><h1>Benedict <span>Shorts</span></h1><small>9:16 · 60 FPS</small></header>
+<nav><button id="homeTab" onclick="tab(false)" aria-pressed="true">Short</button><button id="listTab" onclick="tab(true)" aria-pressed="false">Listas</button></nav>
+<p id="status" role="status">Conectando…</p>
+<section id="home">
+<select id="mode" aria-label="Escolha do jogo" hidden><option value="generate">Jogo selecionado</option><option value="random">Jogo aleatório</option></select>
+<button id="generate" disabled onclick="generateShort()">Sortear e gerar Short</button>
+<div id="selection" hidden>
+<div class="heading"><span id="badge" class="badge"></span><small id="availability"></small></div>
+<h2 id="title"></h2><p id="stage"></p>
+<div id="publication">
+<small>Texto para publicação</small>
+<small id="yearNote" hidden>Ano não identificado. Confira em Editar dados.</small>
+<pre id="caption"></pre>
+<div class="row"><button id="copy" onclick="copyText()">Copiar texto</button><button id="alternate" onclick="send('alternate')">Trocar trecho</button></div>
+</div>
 <button id="finish" hidden onclick="finishShort()">Concluir e excluir vídeos</button>
 <small id="cleanupNote" hidden></small>
-<button id="mark" onclick="send(current().marked?'undo':'publish')"></button>
-<button id="alternate" onclick="send('alternate')">Trocar trecho</button><button id="manual" onclick="send('generate')">Gerar seleção</button><footer><button id="original" onclick="removeFile('original')">Excluir original</button><button id="delete" onclick="removeFile('delete')">Excluir Shorts</button></footer>
-</div><section id="lists"><h2>Listas</h2><p>Escolha um jogo para ver o texto e atualizar o checklist.</p>
-<select id="platform"><option value="">Todas as plataformas</option></select>
-<select id="source"><option value="">Com e sem gameplay</option><option value="yes">Com gameplay no canal</option><option value="no">Sem gameplay identificado</option></select>
-<input id="search" placeholder="Pesquisar jogo ou ano">
-<select id="filter"><option value="">Todos</option><option>Pendente</option><option>Pronto</option><option>Concluído</option></select>
-<div id="totals"></div><progress id="progress" style="width:100%;accent-color:#96f1ca"></progress>
+<div id="simpleMark"></div>
+<details id="options"><summary>Mais opções</summary>
+<div id="extraMark"><button id="mark" onclick="send(current().marked?'undo':'publish')"></button></div>
+<div id="files"><button id="original" onclick="removeFile('original')">Excluir só o original</button><button id="delete" onclick="removeFile('delete')">Excluir só o Short</button></div>
+</details>
+<details id="editor"><summary>Editar dados</summary>
+<label>Jogo<input id="name"></label><label>Ano de lançamento<input id="year" inputmode="numeric"></label>
+<label>Distribuidora<input id="publisher"></label><label>Desenvolvedor<input id="developer"></label>
+<button onclick="send('edit')">Salvar dados</button>
+<p><a id="wiki" target="_blank" rel="noopener">Fonte · Wikipédia</a></p></details>
+</div></section>
+<section id="lists" hidden>
+<div id="stats"><button onclick="showStage('Pendente')"><strong id="pending">…</strong>Pendentes</button><button onclick="showStage('Pronto')"><strong id="ready">…</strong>Prontos</button><button onclick="showStage('Concluído')"><strong id="done">…</strong>Concluídos</button></div>
+<input id="search" type="search" placeholder="Pesquisar jogo ou ano">
+<div class="row"><select id="platform" aria-label="Plataforma"><option value="">Plataformas</option></select>
+<select id="source" style="margin:0" aria-label="Gameplay"><option value="">Todos os jogos</option><option value="yes">Com gameplay</option><option value="no">Sem gameplay</option></select></div>
 <small id="count"></small><div id="list"></div>
-<div style="display:flex;gap:8px"><button id="prev" onclick="list(page-1)">Anterior</button><button id="next" onclick="list(page+1)">Próxima</button></div>
+<div class="row" id="pager"><button id="prev" onclick="list(page-1)">Anterior</button><button id="next" onclick="list(page+1)">Próxima</button></div>
 </section>
 <script>
 const $=id=>document.getElementById(id), fields=['name','year','publisher','developer']
@@ -51,19 +107,49 @@ async function request(path,data){
  if(!r.ok)throw Error(j.error||'Acesso expirado. Escaneie o QR Code do notebook novamente.')
  return j
 }
+let listPosition=0, drawnId=''
+function tab(lists){
+ if(!$('lists').hidden)listPosition=window.scrollY
+ $('lists').hidden=!lists
+ $('home').hidden=lists
+ $('homeTab').setAttribute('aria-pressed',!lists)
+ $('listTab').setAttribute('aria-pressed',lists)
+ window.scrollTo(0,lists?listPosition:0)
+}
+function modeLabel(){
+ const manual=!$('mode').hidden&&$('mode').value==='generate'
+ $('generate').textContent=busy?'Gerando Short…':manual?'Gerar Short deste jogo':'Sortear e gerar Short'
+}
+$('mode').onchange=modeLabel
+function generateShort(){
+ const manual=!$('mode').hidden&&$('mode').value==='generate'
+ send(manual?'generate':'random')
+}
+function badge(el,g){
+ el.className='badge'+(g.done?' complete':g.ready?' ready':'')
+ el.textContent=(g.done?'✓ ':'')+stage(g)
+}
 function draw(){
- let g=current();if(!g)return
+ const g=current();if(!g)return
+ const changed=drawnId!==g.id
+ if(changed){
+  $('options').open=$('editor').open=false
+  drawnId=g.id
+ }
  $('selection').hidden=false
  $('title').textContent=g.name
- $('stage').textContent=[g.platform,g.year,stage(g),g.video?'Com gameplay':'Sem gameplay identificado'].filter(Boolean).join(' • ')
+ $('stage').textContent=[g.platform,g.year].filter(Boolean).join(' · ')
+ badge($('badge'),g)
+ $('availability').textContent=g.video?'':'Sem gameplay no canal'
  $('wiki').hidden=!g.wiki
  $('wiki').href='https://en.wikipedia.org/wiki/'+encodeURIComponent(g.wiki)
- $('manual').disabled=busy||!g.video||g.done||g.ready
- $('manual').textContent='Gerar · '+g.name
- $('caption').hidden=false
- $('copy').hidden=false
- document.querySelector('footer').hidden=!g.video
- document.querySelector('footer').style.display=g.video?'flex':'none'
+ const canGenerate=g.video&&!g.done&&!g.ready
+ if(changed||$('mode').hidden)$('mode').value='generate'
+ $('mode').hidden=!canGenerate
+ $('mode').disabled=busy
+ $('generate').disabled=busy
+ modeLabel()
+ $('publication').hidden=!g.video&&!g.ready
  $('caption').textContent=g.caption
  $('yearNote').hidden=!!g.year
  $('copy').textContent='Copiar texto'
@@ -71,72 +157,79 @@ function draw(){
  $('finish').hidden=!g.ready
  $('finish').disabled=busy
  $('finish').textContent=g.cleanup?'Tentar exclusão novamente':g.done?'Excluir vídeos deste Short':'Concluir e excluir vídeos'
- $('cleanupNote').hidden=!g.file
- $('cleanupNote').textContent=g.cleanup?'Exclusão incompleta. Feche o vídeo e tente novamente.':'Se baixou uma cópia no celular, exclua em Downloads: '+g.file
- $('mark').textContent=g.done?'Desfazer conclusão':g.ready?'Só concluir e manter os vídeos':'Marcar como concluído'
+ $('cleanupNote').hidden=!g.cleanup
+ $('cleanupNote').textContent='Exclusão incompleta. Feche o vídeo e tente novamente.'
+ $('mark').textContent=g.done?'Desfazer conclusão':g.ready?'Concluir e manter os vídeos':'Marcar como concluído'
+ $(g.ready?'extraMark':'simpleMark').append($('mark'))
  $('mark').disabled=busy
- $('alternate').disabled=busy||!g.ready||g.done
- $('original').disabled=busy||g.cleanup||!g.original
- $('delete').disabled=busy||g.cleanup||!g.ready
+ $('alternate').hidden=!g.ready||g.done
+ $('alternate').disabled=busy
+ $('original').hidden=g.cleanup||!g.original
+ $('delete').hidden=g.cleanup||!g.ready
+ $('options').hidden=!g.ready&&!g.original
 }
-let page=0
+let page=0,stageFilter=''
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
 function list(n=0,keep=false){
  const query=norm($('search').value)
  const all=games.filter(g=>(!$('platform').value||g.platform===$('platform').value)&&(!$('source').value||g.video===($('source').value==='yes'))&&norm(g.name+' '+g.year).includes(query))
- const rows=all.filter(g=>!$('filter').value||stage(g)===$('filter').value)
- const done=all.filter(g=>g.done).length,ready=all.filter(g=>g.ready&&!g.done).length
- $('totals').textContent=(all.length-done-ready)+' pendentes · '+ready+' prontos · '+done+' concluídos'
- $('progress').max=all.length||1;$('progress').value=done
+ const done=all.filter(g=>g.done).length, ready=all.filter(g=>g.ready&&!g.done).length
+ $('done').textContent=done;$('ready').textContent=ready;$('pending').textContent=(all.length-done-ready).toLocaleString('pt-BR')
+ const rows=all.filter(g=>!stageFilter||stage(g)===stageFilter)
+ Array.from($('stats').children).forEach((button,i)=>button.setAttribute('aria-pressed',stageFilter===['Pendente','Pronto','Concluído'][i]))
  page=Math.max(0,Math.min(n,Math.ceil(rows.length/100)-1))
  const first=page*100, visible=rows.slice(first,first+100)
- $('count').textContent=rows.length?(first+1)+'–'+(first+visible.length)+' de '+rows.length+' jogos':'Nenhum jogo encontrado'
+ $('count').textContent=rows.length===1?'1 jogo':rows.length?(first+1)+'–'+(first+visible.length)+' de '+rows.length+' jogos':'Nenhum jogo encontrado'
  $('prev').disabled=!page;$('next').disabled=first+100>=rows.length
+ if(stageFilter)$('count').textContent+=' · Toque de novo no filtro para limpar'
+ $('pager').hidden=rows.length<=100
  $('list').replaceChildren(...visible.map(g=>{
   const btn=document.createElement('button'),info=document.createElement('small')
-  btn.textContent=g.name
-  info.textContent=[g.platform,g.year,stage(g),g.video?'Com gameplay':'Sem gameplay'].filter(Boolean).join(' · ')
-  btn.append(info)
+  const label=document.createElement('span'),state=document.createElement('span')
+  btn.className='entry'+(g.done?' finished':'')
+  label.textContent=g.name
+  info.textContent=[g.platform,g.year,g.video?'Com gameplay':''].filter(Boolean).join(' · ')
+  label.append(info)
+  badge(state,g)
+  btn.append(label,state)
   btn.classList.toggle('active',g.id===selected)
   btn.onclick=()=>{
    selected=g.id;draw()
    for(const item of $('list').children)item.classList.toggle('active',item===btn)
-   $('selection').scrollIntoView()
+   tab(false)
   }
   return btn
  }))
- $('list').scrollTop=0
+ if(!keep)window.scrollTo(0,0)
 }
 function showStage(value){
- $('filter').value=value
- $('source').value=$('platform').value=$('search').value=''
+ stageFilter=stageFilter===value?'':value
  list()
- $('lists').scrollIntoView()
+
 }
-for(let k of ['search','filter','platform','source'])$(k).oninput=()=>list()
+for(let k of ['search','platform','source'])$(k).oninput=()=>list()
 async function refresh(full=false){
  const ticket=++inFlight
  try{
  let j=await request(full||!loaded?'/list':'/status')
  if(ticket!==inFlight)return
  if(!j.games&&(revision!==j.revision||busy&&!j.busy))return refresh(true)
- $('status').textContent=j.status
+ $('status').textContent=['Pronto.','Pronto'].includes(j.status)?'':j.status
+ $('status').hidden=!$('status').textContent
  if(j.games){
  if(loaded&&j.selected!==lastSelected)selected=j.selected
  lastSelected=j.selected
  revision=j.revision
  games=j.games;selected=selected||j.selected
  if(!current())selected=j.selected
- const done=games.filter(g=>g.done).length, ready=games.filter(g=>g.ready&&!g.done).length
- $('done').textContent=done;$('ready').textContent=ready;$('pending').textContent=games.length-done-ready
  const platform=$('platform').value
- $('platform').replaceChildren(new Option('Todas as plataformas',''))
+ $('platform').replaceChildren(new Option('Plataformas',''))
  for(let p of new Set(games.map(g=>g.platform)))$('platform').add(new Option(p,p))
  $('platform').value=platform
  loaded=true;list(page,true)
  }
- if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('button:not(#next):not(#prev)').forEach(b=>b.disabled=busy);draw()}
- }catch(e){$('status').textContent=e.message}
+ if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('#home button:not(#copy)').forEach(b=>b.disabled=busy);draw()}
+ }catch(e){$('status').hidden=false;$('status').textContent=e.message}
 }
 function finishShort(){
  const g=current()
@@ -153,7 +246,7 @@ async function send(action){
  try{
  const j=await request('/command',{action,revision,id:selected,file:current()?.file,...Object.fromEntries(fields.map(k=>[k,$(k).value]))})
  if(action==='random')selected=j.selected
- if(action==='finish')$('status').scrollIntoView()
+ if(action==='finish'||action==='edit'||action==='publish'){$('editor').open=$('options').open=false;window.scrollTo(0,0)}
  await refresh(true)
  }catch(e){alert(e.message)}finally{sending=false}
 }
