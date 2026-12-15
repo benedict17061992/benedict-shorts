@@ -151,6 +151,21 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual(queue.stock(),[dict(gid='0',label='Test')])
         self.assertIn('1',queue.data['backup'])
 
+    def test_one_media_substitution_per_slot(self):
+        import autotrial as q
+        queue=q.Queue(self.e)
+        item=dict(gid='0',label='A',slot=99,phase='upload',retries=4,retry_note='Cloudflare 429')
+        queue.data.update(later=[item],stock=[dict(gid='1',label='B'),dict(gid='2',label='C')])
+        queue.replace_failed_upload(item)
+        self.assertEqual(item['gid'],'0')
+        item.update(retry_note='Meta 2207077')
+        queue.replace_failed_upload(item)
+        self.assertEqual(queue.data['later'][0]['gid'],'1')
+        self.assertIn('0',queue.data['backup'])
+        item.update(retries=4,retry_note='Meta 2207077')
+        queue.replace_failed_upload(item)
+        self.assertEqual(len(queue.stock()),1)
+
     def test_transport_limit(self):
         import autotrial as q
         e=self.e

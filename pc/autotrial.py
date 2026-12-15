@@ -104,6 +104,20 @@ class Queue:
     def stock(self):
         return self.data.setdefault('stock',[])
 
+    def replace_failed_upload(self,job):
+        # 2207077 is ambiguous. Try one other game, never drain the stock.
+        d=self.data
+        if (job.get('phase')!='upload' or job.get('retries',0)<4
+                or '2207077' not in job.get('retry_note','') or not self.stock()
+                or job.get('attempt') or job.get('media') or d.get('replaced_slot')==job['slot']):
+            return
+        self.park(job,job['retry_note'].split(' · nova tentativa')[0])
+        d['replaced_slot']=job['slot']
+        timing={k:job[k] for k in ('slot','until') if k in job}
+        job.clear()
+        job.update(self.stock().pop(0),phase='upload',**timing)
+        self.save()
+
     def reserved(self,gid):
         return any(x.get('gid')==gid for x in self.stock()+self.data.get('later',[])+[self.data.get('building',{}),self.data.get('job',{})])
 
@@ -350,6 +364,7 @@ class Queue:
                     job=d['job']
                     if extension.get('slot')==slot:job['until']=extension['until']
                 else:return
+            self.replace_failed_upload(job)
             e.busy=True
         try:
             if job['phase']=='verify':
