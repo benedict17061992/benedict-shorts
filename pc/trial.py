@@ -1,4 +1,5 @@
 """Prepare a manual Instagram Trial. No publication endpoint is called."""
+import atexit
 import contextlib
 import hashlib
 import json
@@ -17,7 +18,15 @@ GRAPH = 'https://graph.facebook.com/v27.0/'
 ACCOUNT = 'benedictplays'
 
 
-def handler_for(path, route):
+class TransportError(RuntimeError):
+    pass
+
+
+class RateLimited(TransportError):
+    pass
+
+
+def handler_for(fixed_path, fixed_route):
     class MP4(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -29,6 +38,11 @@ def handler_for(path, route):
             self.serve(True)
 
         def serve(self, body):
+            item=(fixed_path,fixed_route) if fixed_path is not None else self.server.active
+            if not item:
+                self.send_error(404)
+                return
+            path,route=item
             if self.path.partition('?')[0] != route:
                 self.send_error(404)
                 return
@@ -66,47 +80,93 @@ def handler_for(path, route):
     return MP4
 
 
-@contextlib.contextmanager
-def temporary_url(path, binary):
-    route = '/' + secrets.token_hex(32) + '.mp4'
-    with ThreadingHTTPServer(('127.0.0.1', 0), handler_for(path, route)) as server:
-        local = f'http://127.0.0.1:{server.server_port}'
-        urls = queue.Queue()
-        connected = threading.Event()
-        with subprocess.Popen([str(binary), 'tunnel', '--no-autoupdate', '--protocol', 'http2',
-                               '--url', local], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+class SharedTunnel:
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.proc=None
+        self.server=None
+        self.url=None
+        self.failures=0
+
+    def close(self):
+        if self.server:
+            self.server.active=None
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:self.proc.kill()
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+        self.server=self.proc=self.url=None
+        self.failures=0
+
+    def connect(self,binary):
+        if self.proc and self.proc.poll() is None and self.url:return
+        self.close()
+        server=self.server=ThreadingHTTPServer(('127.0.0.1',0),handler_for(None,None))
+        server.active=None
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.local=f'http://127.0.0.1:{server.server_port}'
+        events=queue.Queue()
+        try:
+            proc=self.proc=subprocess.Popen([str(binary),'tunnel','--no-autoupdate','--protocol','http2',
+                '--url',self.local],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             def read_log():
-                for line in proc.stdout:
-                    if b'Registered tunnel connection' in line:
-                        connected.set()
-                    match = re.search(rb'https://[a-z0-9-]+\.trycloudflare\.com\b', line)
-                    if match:
-                        urls.put(match[0].decode()+route)
-                urls.put(None)
+                url=None
+                registered=False
+                notified=False
+                with proc.stdout:
+                    for line in proc.stdout:
+                        if notified:continue
+                        if re.search(rb'\b429\b|too many requests',line,re.I):
+                            events.put(RateLimited('Cloudflare 429 · limite de túneis'))
+                            notified=True
+                            continue
+                        match=re.search(rb'https://[a-z0-9-]+\.trycloudflare\.com\b',line)
+                        if match:url=match[0].decode()
+                        if b'Registered tunnel connection' in line:registered=True
+                        if url and registered:
+                            events.put(url)
+                            notified=True
+                if not notified:events.put(TransportError('Túnel indisponível'))
             threading.Thread(target=read_log,daemon=True).start()
-            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:result=events.get(timeout=60)
+            except queue.Empty:raise TransportError('Cloudflare sem resposta') from None
+            if isinstance(result,Exception):raise result
+            self.url=result
+            time.sleep(15)
+        except Exception:
+            self.close()
+            raise
+
+    @contextlib.contextmanager
+    def serve(self,path,binary):
+        with self.lock:
+            self.connect(binary)
+            route='/'+secrets.token_hex(32)+'.mp4'
+            self.server.active=(path,route)
             try:
-                url = urls.get(timeout=45)
-                if not url:
-                    raise RuntimeError('Túnel indisponível')
-                if not connected.wait(35) or proc.poll() is not None:
-                    raise RuntimeError('Cloudflare não confirmou a conexão')
-                # Local DNS can fail for a new hostname even when Meta can fetch it.
-                # Verify the local file server, then require FINISHED from Meta.
-                with requests.get(local+route, headers={'Range':'bytes=0-0'},
-                                  stream=True, timeout=5, allow_redirects=False) as r:
+                with requests.get(self.local+route,headers={'Range':'bytes=0-0'},
+                                  stream=True,timeout=5,allow_redirects=False) as r:
                     if (r.status_code!=206 or r.headers.get('Content-Range')!=f'bytes 0-0/{path.stat().st_size}'
                             or len(r.content)!=1):
                         raise RuntimeError('Falha de leitura do MP4 local')
-                time.sleep(4)
-                if proc.poll() is not None:
-                    raise RuntimeError('Túnel encerrado')
-                yield url
+                if self.proc.poll() is not None:raise TransportError('Túnel encerrado')
+                yield self.url+route
+                self.failures=0
+            except TransportError:
+                self.failures+=1
+                raise
             finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                server.shutdown()
+                self.server.active=None
+                if self.failures>=3 or self.proc.poll() is not None:self.close()
+
+
+_shared=SharedTunnel()
+atexit.register(_shared.close)
+temporary_url=_shared.serve
 
 
 def graph(token, endpoint, payload=None, fields=None):
@@ -133,22 +193,27 @@ def prepare(token, ig, path, caption, binary, receipt):
     with temporary_url(path,binary) as url:
         payload = dict(media_type='REELS',video_url=url,caption=caption,
                        trial_params={'graduation_strategy':'MANUAL'},share_to_feed=False)
-        cid = graph(token,ig+'/media',payload)['id']
-        if not cid.isdigit():
-            raise ValueError('Contêiner inválido')
-        job = dict(container=cid,account=ACCOUNT,sha256=digest,filename=path.name,
-                   strategy='MANUAL',share_to_feed=False,caption=caption,ig=ig,published=False,created=time.time())
-        receipt.write_text(json.dumps(job),encoding='utf8')
-        for _ in range(40):
-            status = graph(token,cid,fields='status_code').get('status_code')
-            if status == 'FINISHED':
-                job['status']=status
-                receipt.write_text(json.dumps(job),encoding='utf8')
-                return job
-            if status!='IN_PROGRESS':
-                raise RuntimeError(f'Processamento interrompido ({status})')
-            time.sleep(6)
-        raise TimeoutError('Tempo de processamento esgotado')
+        # Retry only preparation, never publication. Reuse the same live URL.
+        for attempt in range(2):
+            cid = graph(token,ig+'/media',payload)['id']
+            if not cid.isdigit():raise ValueError('Contêiner inválido')
+            job = dict(container=cid,account=ACCOUNT,sha256=digest,filename=path.name,
+                       strategy='MANUAL',share_to_feed=False,caption=caption,ig=ig,published=False,created=time.time())
+            receipt.write_text(json.dumps(job),encoding='utf8')
+            for _ in range(40):
+                info=graph(token,cid,fields='status_code,status')
+                status=info.get('status_code')
+                if status=='FINISHED':
+                    job['status']=status
+                    receipt.write_text(json.dumps(job),encoding='utf8')
+                    return job
+                if status=='ERROR' and '2207077' in str(info.get('status')):
+                    if attempt:raise TransportError('Meta 2207077 · falha no envio')
+                    time.sleep(30)
+                    break
+                if status!='IN_PROGRESS':raise RuntimeError(f'Processamento interrompido ({status})')
+                time.sleep(6)
+            else:raise TransportError('Tempo de processamento esgotado')
 
 
 def credentials():

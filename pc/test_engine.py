@@ -56,6 +56,77 @@ class ShortsTests(unittest.TestCase):
             self.assertEqual(job['slot'],slot+14400)
             publish.assert_not_called()
 
+    def test_recovery_cutoff(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['13:00','18:00'],temporary_link=True)
+        queue=q.Queue(e)
+        slot=q.dt.datetime(2026,12,15,13,tzinfo=q.BRT).timestamp()
+        queue.data.update(stock=[dict(gid='0',label='A')],extension=dict(slot=slot,until=slot+3600))
+        with patch.object(q.time,'time',return_value=slot+1800) as clock,patch.object(queue,'prepare') as prep:
+            queue.tick()
+            self.assertEqual(prep.call_args.args[0]['until'],slot+3600)
+            self.assertEqual(prep.call_args.args[0]['slot'],slot)
+            clock.return_value=slot+3601
+            queue.tick()
+            self.assertEqual(prep.call_count,1)
+            self.assertEqual(queue.summary()['next'],'15/12 18:00')
+
+    def test_recover_tunnel_failures_only(self):
+        import autotrial as q
+        e=self.e
+        queue=q.Queue(e)
+        for gid,phase in [('0','upload'),('1','sending')]:
+            e.state['games'][gid]=dict(state='generated')
+            queue.park(dict(gid=gid,phase=phase,label='Test'),'Túnel indisponível')
+        with patch.object(queue,'check'):
+            queue.recover_transport()
+            queue.recover_transport()
+        self.assertEqual(queue.stock(),[dict(gid='0',label='Test')])
+        self.assertIn('1',queue.data['backup'])
+
+    def test_transport_limit(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        queue=q.Queue(e)
+        slot=q.dt.datetime(2026,12,15,9,tzinfo=q.BRT).timestamp()
+        queue.data.update(stock=[dict(gid='0',label='A'),dict(gid='1',label='B')])
+        with patch.object(q.time,'time',return_value=slot),patch.object(queue,'prepare',side_effect=q.trial.RateLimited('429')) as prep:
+            queue.tick()
+            queue=q.Queue(e)
+            queue.tick()
+            self.assertEqual(prep.call_count,1)
+            self.assertEqual(queue.deadline,slot+300)
+            self.assertEqual(queue.data['job']['gid'],'0')
+            self.assertEqual(len(queue.stock()),1)
+            self.assertFalse(queue.data.get('paused'))
+
+    def test_stock_substitution(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00','13:00'],temporary_link=True)
+        queue=q.Queue(e)
+        slot=q.dt.datetime(2026,12,15,9,tzinfo=q.BRT).timestamp()
+        queue.data.update(stock=[dict(gid='0',label='A'),dict(gid='1',label='B')])
+        with patch.object(q.time,'time',return_value=slot),patch.object(queue,'prepare',side_effect=[RuntimeError('link'),None]) as prep:
+            queue.tick()
+            self.assertEqual(queue.data['backup']['0']['label'],'A')
+            queue.tick()
+            self.assertEqual(prep.call_args.args[0]['gid'],'1')
+            self.assertEqual(queue.data['job']['slot'],slot)
+            self.assertFalse(queue.data.get('paused'))
+
+    def test_stock_limit(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        queue=q.Queue(e)
+        queue.data['stock']=[dict(gid=str(i),label='Item') for i in range(12)]
+        with patch.object(e,'render') as render:
+            queue.produce()
+            render.assert_not_called()
+
     def test_queue(self):
         import autotrial as q
         e=self.e

@@ -71,7 +71,7 @@ body.browsing #queue{display:none}
 <small id="queueStep"></small>
 <p id="problem"></p>
 <progress id="bar"></progress>
-<small id="channelTotal"></small>
+<small id="channelTotal"></small><details><summary id="reserve"></summary><div id="stockList" style="white-space:pre-line"></div></details>
 <div id="latest"></div><details><summary>Horários e histórico</summary>
 <small id="hours"></small><small id="storage"></small><div id="history"></div>
 <button id="pause" onclick="toggleQueue()"></button>
@@ -293,6 +293,8 @@ async function toggleQueue(){
 function showQueue(q,rows){
  if(!q||!q.times)return
  schedule=q
+ $('reserve').textContent='Reserva · '+(q.stock||0)+'/12 prontos · '+(q.backup||[]).length+' em revisão'
+ $('stockList').textContent=[q.building?'Produzindo · '+q.building:'',...(q.stockNames||[]),...(q.backup||[]).map(b=>'Revisar · '+b.label+' — '+b.error)].filter(Boolean).join('\n')
  $('queue').hidden=false
  $('queueState').textContent='Trials · '+(!q.times.length?'Desativado':q.paused?'Pausado':'Automático')
  $('queueNext').textContent=q.paused||!q.next?'':'Próximo · '+q.next

@@ -50,3 +50,25 @@ class TrialTest(unittest.TestCase):
                 trial.prepare('token','123',self.path,'caption',None,self.receipt)
             self.assertEqual(api.call_count,2)
             self.assertFalse(self.receipt.exists())
+
+
+    def test_shared_tunnel_revocation(self):
+        from unittest.mock import Mock
+        tunnel=trial.SharedTunnel()
+        with trial.ThreadingHTTPServer(('127.0.0.1',0),trial.handler_for(None,None)) as server:
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            tunnel.server=server
+            server.active=None
+            tunnel.proc=Mock()
+            tunnel.proc.poll.return_value=None
+            tunnel.url=tunnel.local=f'http://127.0.0.1:{server.server_port}'
+            try:
+                with tunnel.serve(self.path,None) as first:
+                    self.assertEqual(requests.get(first,timeout=3).content,self.path.read_bytes())
+                self.assertEqual(requests.get(first,timeout=3).status_code,404)
+                with tunnel.serve(self.path,None) as second:
+                    self.assertNotEqual(first,second)
+                    self.assertEqual(requests.get(first,timeout=3).status_code,404)
+                    self.assertEqual(requests.get(second,timeout=3).status_code,200)
+                self.assertEqual(requests.get(second,timeout=3).status_code,404)
+            finally:server.shutdown()

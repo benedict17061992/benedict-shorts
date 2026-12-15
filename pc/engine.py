@@ -262,7 +262,7 @@ automation=autotrial.Queue(sys.modules[__name__]) if __name__=='__main__' else N
 
 def run(action,data):
     global busy
-    if busy:raise ValueError('Aguarde o processamento.')
+    if busy or (automation and automation.data.get('building') and action in ('random','generate','alternate')):raise ValueError('Aguarde o processamento.')
     used=published() if action in ('generate','alternate','random') else set()
     if action=='random':
         # Older channel matches only affect random draws, never project progress.
@@ -278,7 +278,7 @@ def run(action,data):
         g=random.choice(pool)
     else:g=game(data['id'])
     k=g['id']
-    if automation and automation.data.get('job',{}).get('gid')==k:
+    if automation and automation.reserved(k):
         raise ValueError('Jogo reservado para o próximo Trial.')
     info=state['games'].setdefault(k,{})
     if action=='authorizeTrailer':
