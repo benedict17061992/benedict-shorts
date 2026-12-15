@@ -154,7 +154,7 @@ class ShortsTests(unittest.TestCase):
     def test_one_media_substitution_per_slot(self):
         import autotrial as q
         queue=q.Queue(self.e)
-        item=dict(gid='0',label='A',slot=99,phase='upload',retries=4,retry_note='Cloudflare 429')
+        item=dict(gid='0',label='A',slot=99,phase='upload',retries=4,retry_note='Drive HTTP 429')
         queue.data.update(later=[item],stock=[dict(gid='1',label='B'),dict(gid='2',label='C')])
         queue.replace_failed_upload(item)
         self.assertEqual(item['gid'],'0')
