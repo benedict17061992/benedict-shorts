@@ -348,7 +348,10 @@ class Queue:
                 slot=extension['slot']
             if job and extension.get('slot')==slot:
                 job['until']=extension['until']
-            if not slot or slot-now>LEAD:return
+            # Give a delayed upload extra time to recover from rate limits.
+            # The publish step still enforces the original scheduled time.
+            lead=3*3600 if job and job.get('rolled') else LEAD
+            if not slot or slot-now>lead:return
             if job and job['phase']!='verify':
                 if now>job.get('until',slot+GRACE) or dt.datetime.fromtimestamp(slot,BRT).strftime('%H:%M') not in times:
                     d['last']=slot

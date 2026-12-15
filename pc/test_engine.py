@@ -56,6 +56,21 @@ class ShortsTests(unittest.TestCase):
             self.assertEqual(job['slot'],slot+14400)
             publish.assert_not_called()
 
+    def test_rolled_upload_can_prepare_but_not_publish_early(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['18:00'],temporary_link=True)
+        queue=q.Queue(e)
+        slot=q.dt.datetime(2026,12,15,18,tzinfo=q.BRT).timestamp()
+        job=dict(slot=slot,phase='upload',gid='0',label='Game',rolled=True)
+        queue.data['job']=job
+        with patch.object(q.time,'time',return_value=slot-9000),patch.object(queue,'prepare') as prepare,patch.object(queue,'publish') as publish:
+            queue.tick()
+            prepare.assert_called_once_with(job)
+            job['phase']='ready'
+            queue.tick()
+            publish.assert_not_called()
+
     def test_recovery_cutoff(self):
         import autotrial as q
         e=self.e
