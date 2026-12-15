@@ -9,6 +9,7 @@ import subprocess
 import time
 import trial
 import maintenance
+import daily
 
 BRT=dt.timezone(dt.timedelta(hours=-3))
 LEAD=3600
@@ -83,7 +84,7 @@ class Queue:
         when=job.get('slot') or next_slot(times,time.time(),d.get('last',0))
         space=shutil.disk_usage(self.e.HOME).free/1024**3
         storage=f'{space:.1f} GB livres · {d.get("freed",0)/1024**2:.0f} MB liberados pelo app'
-        return dict(stock=len(self.stock()),stockNames=[i['label'] for i in self.stock()],
+        return dict(batch=daily.summary(d,stamp),stock=len(self.stock()),stockNames=[i['label'] for i in self.stock()],
             building=d.get('building',{}).get('label'),backup=list(d.get('backup',{}).values()),storage=storage,times=times,paused=d.get('paused',False),alert=d.get('alert'),
             next=stamp(when) if when else '',step=self.step or (job.get('retry_note','') if self.deadline>time.time() else '') or ('Pronto para publicar · ' if job.get('phase')=='ready' else '')+job.get('label',''),
             history=d.get('history',[])[:8],current=job.get('gid'),skipped=len(d.get('skipped',{})))
@@ -104,7 +105,7 @@ class Queue:
         return self.data.setdefault('stock',[])
 
     def reserved(self,gid):
-        return any(x.get('gid')==gid for x in self.stock()+[self.data.get('building',{}),self.data.get('job',{})])
+        return any(x.get('gid')==gid for x in self.stock()+self.data.get('later',[])+[self.data.get('building',{}),self.data.get('job',{})])
 
     def park(self,job,reason):
         d=self.data
@@ -187,7 +188,10 @@ class Queue:
             if job['phase'] in ('sending','verify'):
                 self.data['last']=job['slot']
                 self.data['alert']='Conferir no Instagram · '+job['label']
-            self.data.pop('job')
+            if job is self.data.get('job'):
+                self.data.pop('job')
+            else:
+                self.data['later'].remove(job)
             self.deadline=0
             self.save()
 
@@ -200,22 +204,6 @@ class Queue:
         return [g for g in e.GAMES if g['videos'] and g['id'] not in self.data.get('backup',{}) and e.pair(g) not in used
                 and skipped.get(g['id'],0)<time.time()
                 and all(e.details(g).get(f) for f in ('year','publisher','developer'))]
-
-    def create(self,slot):
-        e=self.e
-        if shutil.disk_usage(e.HOME).free<5*1024**3:
-            self.alert('Pouco espaço no notebook. Fila pausada.')
-            return
-        with e.lock:
-            pool=self.eligible()
-            if not pool:
-                self.alert('Sem gameplay elegível com ficha completa. Confira a lista.')
-                return
-            g=random.choice(pool)
-            gid=g['id']
-            self.data['job']=dict(slot=slot,gid=gid,phase='render',
-                label=e.details(g)['name']+' · '+g['platform'])
-            self.save()
 
     def check(self,job):
         e=self.e
@@ -231,25 +219,6 @@ class Queue:
     def prepare(self,job):
         e=self.e
         gid=job['gid']
-        if job['phase']=='render':
-            self.step='Preparando · '+job['label']
-            if not e.render(e.game(gid),False,worker=True):
-                with e.lock:
-                    self.data.setdefault('skipped',{})[gid]=time.time()+86400
-                    failed=dict(time=stamp(time.time()),label=job['label'],error=e.status[:220])
-                    self.data['failures_log']=([failed]+self.data.get('failures_log',[]))[:20]
-                    self.data.pop('job')
-                    self.data['failures']=self.data.get('failures',0)+1
-                    if self.data['failures']>=3:
-                        self.deadline=time.time()+180
-                        self.data['failures']=0
-                        self.save()
-                        e.log('Geração indisponível. Nova tentativa em 3 min.')
-                    else:self.save()
-                return
-            self.data['failures']=0
-            job.update(phase='upload')
-            with e.lock:self.save()
         if self.data.get('paused') or time.time()>job.get('until',job['slot']+GRACE):return
         self.check(job)
         self.step='Enviando à Meta · '+job['label']
@@ -277,6 +246,8 @@ class Queue:
             raise ValueError('Configuração de Trial inválida')
         with path.open('rb') as f:
             if hashlib.file_digest(f,'sha256').hexdigest()!=r['sha256']:raise ValueError('Vídeo alterado')
+        from layout import verify_opening
+        verify_opening(e.FF,path)
         if trial.graph(token,r['container'],fields='status_code')['status_code']!='FINISHED':
             raise ValueError('Contêiner indisponível')
         with e.lock:
@@ -309,6 +280,8 @@ class Queue:
             row=dict(gid=gid,label=job['label'],time=stamp(job['attempt']),media=job['media'],
                      url=post['permalink'],feed=feed,created=job['attempt'])
             d=self.data
+            row['confirmed']=time.time()
+            row['sha256']=job.get('receipt',{}).get('sha256')
             d['history']=[row]+[h for h in d.get('history',[]) if h['media']!=row['media']][:99]
             d['last']=job['slot']
             d.pop('job')
@@ -321,7 +294,7 @@ class Queue:
         times=self.options()
         now=time.time()
         if not e.busy and not self.data.get('building') and now>=self.next_cleanup:
-            self.next_cleanup=now+3600
+            self.next_cleanup=now+600
             try:
                 freed=maintenance.sweep(e,self.data,now)
                 if freed:
@@ -334,8 +307,10 @@ class Queue:
         d=self.data
         if d.get('paused'):return
         with e.lock:
-            if d.get('paused') or e.busy or now<self.deadline:return
+            if d.get('paused') or e.busy:return
             job=d.get('job')
+            if now<self.deadline and not (job and job['phase']=='ready' and now>=job['slot']
+                                         and not job.get('retry_note')):return
             if job and job['phase']=='sending':
                 if job.get('slot') and job.get('gid'):
                     self.isolate(job,'Envio incerto após reinício. Não reenviar.')
@@ -351,12 +326,13 @@ class Queue:
             # Give a delayed upload extra time to recover from rate limits.
             # The publish step still enforces the original scheduled time.
             lead=3*3600 if job and job.get('rolled') else LEAD
-            if not slot or slot-now>lead:return
+            if not slot or (slot-now>lead and not daily.today(now,slot,BRT)):return
+            if not job:job=daily.promote(self,slot)
             if job and job['phase']!='verify':
                 if now>job.get('until',slot+GRACE) or dt.datetime.fromtimestamp(slot,BRT).strftime('%H:%M') not in times:
                     d['last']=slot
                     following=next_slot(times,now,slot)
-                    if following and job['phase']=='upload' and job.get('retries') and not job.get('rolled'):
+                    if not d.get('later') and following and job['phase']=='upload' and job.get('retries') and not job.get('rolled'):
                         job.update(slot=following,retries=0,rolled=True)
                         job.pop('until',None)
                         job.pop('retry_note',None)
@@ -366,23 +342,16 @@ class Queue:
                     self.save()
                     e.log('Horário encerrado. Fila ativa para o próximo horário.')
                     return
-                if job['phase']=='ready' and now<slot:return
+                if job['phase']=='ready' and now<slot:
+                    job=daily.select(self,now,times,BRT)
+                    if not job:return
             if not job:
                 if self.take_stock(slot):
                     job=d['job']
                     if extension.get('slot')==slot:job['until']=extension['until']
-                elif getattr(self,'prefetch',False) or d.get('building'):return
+                else:return
             e.busy=True
         try:
-            if not job:
-                self.create(slot)
-                job=d.get('job')
-                if not job:return
-            if job['phase']=='render' and e.state['games'].get(job['gid'],{}).get('state')=='generated':
-                # A crash can occur between committing the MP4 record and saving the queue.
-                self.check(job)
-                job.update(phase='upload')
-                with e.lock:self.save()
             if job['phase']=='verify':
                 token,_=trial.credentials()
                 self.verify(job,token)
@@ -420,7 +389,6 @@ class Queue:
 
     def loop(self):
         import threading
-        self.prefetch=True
         try:self.recover_transport()
         except Exception as exc:self.e.log('Verificar reserva · '+type(exc).__name__)
         threading.Thread(target=self.refill,daemon=True).start()

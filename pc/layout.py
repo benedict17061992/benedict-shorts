@@ -70,7 +70,7 @@ def verify_opening(ffmpeg,path):
     width,height=96,48
     data=subprocess.check_output([ffmpeg,'-v','error','-xerror','-i',str(path),
         '-an','-vf',f'crop=960:480:60:556,scale={width}:{height},format=gray',
-        '-frames:v','6','-f','rawvideo','-'],timeout=30,
+        '-frames:v','60','-f','rawvideo','-'],timeout=30,
         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     size=width*height
     if not data or len(data)%size:
@@ -78,7 +78,11 @@ def verify_opening(ffmpeg,path):
     reference=bytes(round(65-49*(561+10*y)/1919) for y in range(height) for _ in range(width))
     for offset in range(0,len(data),size):
         frame=data[offset:offset+size]
+        if max(frame)-min(frame)<5:
+            raise ValueError(f'Imagem uniforme no quadro {1+offset//size}. Short bloqueado.')
         # Matrix and range conversions can shift the template by several luma levels.
         uniform=sum(max(frame[i:i+width])-min(frame[i:i+width]) for i in range(0,size,width))
         if uniform<height*4 and sum(abs(pixel-bg) for pixel,bg in zip(frame,reference))<size*9:
             raise ValueError(f'Fundo sem gameplay no quadro {1+offset//size}. Short bloqueado.')
+    if len(data)<size*60:
+        raise ValueError('Abertura incompleta. Short bloqueado.')

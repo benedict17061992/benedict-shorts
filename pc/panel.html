@@ -68,7 +68,7 @@ body.browsing #queue{display:none}
 <nav><button id="homeTab" onclick="tab(false)" aria-pressed="true">Início</button><button id="listTab" onclick="tab(true)" aria-pressed="false">Jogos</button></nav>
 <aside id="queue" hidden>
 <div class="heading"><strong id="queueState"></strong><small id="queueNext"></small></div>
-<small id="queueStep"></small>
+<small id="queueStep"></small><small id="batch" style="white-space:pre-line"></small>
 <p id="problem"></p>
 <progress id="bar"></progress>
 <small id="channelTotal"></small><details><summary id="reserve"></summary><div id="stockList" style="white-space:pre-line"></div></details>
@@ -199,8 +199,8 @@ function draw(){
  }
  $('stage').textContent=[g.platform,g.year].filter(Boolean).join(' · ')
  badge($('badge'),g)
- const reserved=schedule.current===g.id
- $('availability').textContent=reserved?'Trial · '+schedule.next:g.credit?'Trailer · '+g.credit:g.video?'':'Sem gameplay no canal'
+ const reserved=schedule.current===g.id||(schedule.batch||[]).some(j=>j.gid===g.id)
+ $('availability').textContent=reserved?'Trial · '+((schedule.batch||[]).find(j=>j.gid===g.id)?.time||schedule.next):g.credit?'Trailer · '+g.credit:g.video?'':'Sem gameplay no canal'
  $('trailerBox').hidden=!g.canSearch||g.done||g.ready
  $('lookup').hidden=!!g.credit
  $('unlink').hidden=!g.credit||g.original
@@ -299,6 +299,7 @@ function showQueue(q,rows){
  $('queueState').textContent='Trials · '+(!q.times.length?'Desativado':q.paused?'Pausado':'Automático')
  $('queueNext').textContent=q.paused||!q.next?'':'Próximo · '+q.next
  $('queueStep').textContent=q.step||''
+ $('batch').textContent=(q.batch||[]).slice(1).map(j=>j.time.slice(-5)+' · '+(j.ready?'Pronto':'Preparando')+' · '+j.label).join('\n')
  $('problem').textContent=q.alert||''
  $('hours').textContent=q.times.length?'Todos os dias · Brasília · '+q.times.join(' / '):'Sem horários ativos'
  $('storage').textContent=q.storage||''

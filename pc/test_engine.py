@@ -30,6 +30,57 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual(self.e.HOME, home)
         self.g = self.e.game('0')
 
+    def test_daily_batch(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00','13:00','18:00','22:00'],temporary_link=True)
+        queue=q.Queue(e)
+        queue.data['stock']=[dict(gid=str(i),label=str(i)) for i in range(5)]
+        start=q.dt.datetime(2026,12,15,7,tzinfo=q.BRT).timestamp()
+        def ready(job):
+            job['phase']='ready'
+            queue.save()
+        with patch.object(q.time,'time',return_value=start-1) as clock,patch.object(queue,'prepare',side_effect=ready) as prep,patch.object(queue,'publish') as publish:
+            queue.tick()
+            prep.assert_not_called()
+            clock.return_value=start
+            for _ in range(6):queue.tick()
+            publish.assert_not_called()
+            self.assertEqual(prep.call_count,4)
+            self.assertEqual(len(queue.stock()),1)
+            self.assertEqual([j['time'][-5:] for j in queue.summary()['batch']],e.config['trials']['times'])
+            self.assertTrue(queue.reserved('3'))
+            clock.return_value=start+7200
+            queue.tick()
+            publish.assert_called_once_with(queue.data['job'])
+            queue.data['last']=queue.data.pop('job')['slot']
+            queue.save()
+            queue=q.Queue(e)
+            queue.tick()
+            self.assertEqual(queue.data['job']['gid'],'1')
+            self.assertEqual(len(queue.stock()),1)
+
+    def test_recycle_verified_only(self):
+        import maintenance,hashlib
+        e=self.e
+        p=e.OUT/'one.mp4'
+        p.write_bytes(b'clip')
+        info=e.state['games']['0']=dict(file=p.name,state='published',instagram='42')
+        row=dict(gid='0',media='42',confirmed=100,sha256=hashlib.sha256(b'clip').hexdigest())
+        d=dict(history=[row])
+        with patch.object(maintenance,'recycle',side_effect=lambda f:f.unlink()) as trash:
+            maintenance.recycle_published(e,d,86499)
+            maintenance.recycle_published(e,dict(d,stock=[dict(gid='0')]),86500)
+            maintenance.recycle_published(e,dict(d,backup={'0':{}}),86500)
+            p.write_bytes(b'new')
+            maintenance.recycle_published(e,d,86500)
+            trash.assert_not_called()
+            p.write_bytes(b'clip')
+            maintenance.recycle_published(e,d,86500)
+            trash.assert_called_once_with(p)
+            self.assertNotIn('file',info)
+            self.assertEqual(info['state'],'published')
+
     def test_timetable(self):
         import autotrial as q
         times=['09:00','13:00','18:00','22:00']
@@ -157,6 +208,7 @@ class ShortsTests(unittest.TestCase):
                      published=False,caption=e.caption(e.details(self.g)),container='42',
                      filename='clip.mp4',sha256=q.hashlib.sha256(b'test').hexdigest())
         with patch.object(q.time,'time',return_value=start) as clock, patch.object(e,'render',side_effect=render), patch.object(q,'verify_media'), patch('layout.verify_opening'), patch.object(q.trial,'prepare_game',return_value=receipt), patch.object(q.trial,'credentials',return_value=('token','123')), patch.object(q.trial,'graph') as api:
+            queue.produce()
             queue.tick()
             self.assertEqual(queue.data['job']['phase'],'ready')
             api.assert_not_called()
@@ -235,14 +287,15 @@ class ShortsTests(unittest.TestCase):
         e=self.e
         e.config['trials']=dict(times=[q.stamp(time.time()+300)[-5:]],temporary_link=True)
         queue=q.Queue(e)
-        queue.data['job']=dict(slot=time.time()+300,gid='0',phase='render',label='Test')
+        queue.data['building']=dict(gid='0',phase='render',label='Test')
         e.status='Erro: teste'
         with patch.object(e,'render',return_value=False),patch.object(q.trial,'graph') as api:
-            queue.tick()
+            queue.produce()
             api.assert_not_called()
         self.assertNotIn('job',queue.data)
         self.assertIn('0',queue.data['skipped'])
-        self.assertEqual(queue.data['failures_log'][0]['error'],e.status)
+        self.assertEqual(queue.data['failures_log'][0]['error'],'Erro: teste')
+        self.assertIn('Em revisão',e.status)
 
     def test_verify_after_restart(self):
         import autotrial as q,time
@@ -487,12 +540,19 @@ class ShortsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'quadro 1'):
             layout.verify_opening(e.FF,e.HOME/'render/bg.ppm')
 
+    def test_blank_frame_after_six(self):
+        import layout
+        valid=bytes(range(256))*18
+        with patch.object(layout.subprocess,'check_output',return_value=valid*30+bytes(len(valid))+valid*29):
+            with self.assertRaisesRegex(ValueError,'quadro 31'):
+                layout.verify_opening('ffmpeg','clip.mp4')
+
     def test_media(self):
         e = self.e
         e.state['metadata']={'1':dict(year='1995',publisher='Publisher',developer='Studio')}
         for duration in (2, 90):
             path = e.CACHE/'other.mkv'
-            subprocess.run([e.FF,'-v','error','-y','-f','lavfi','-i','color=s=160x90:r=10',
+            subprocess.run([e.FF,'-v','error','-y','-f','lavfi','-i','testsrc2=s=160x90:r=10',
                             '-f','lavfi','-i','sine=frequency=440','-t',str(duration),
                             '-c:v','libx264','-preset','ultrafast','-c:a','aac',str(path)],check=True)
             g = e.game('1')
