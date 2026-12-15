@@ -62,7 +62,6 @@ def background(game, cover, target):
             draw.text((x,y+size//2),row,font=value,anchor=anchor)
             y+=size+5
         y+=20
-    draw.text((540,1620),'BenedictPlays',font=face(34,True),anchor='mm',fill='#dadde2')
     canvas.save(target)
 
 
