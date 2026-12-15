@@ -64,7 +64,10 @@ class TrialTest(unittest.TestCase):
             tunnel.url=tunnel.local=f'http://127.0.0.1:{server.server_port}'
             try:
                 with tunnel.serve(self.path,None) as first:
+                    self.assertEqual(server.transfer,dict(probe='ok',requests=0,bytes=0))
                     self.assertEqual(requests.get(first,timeout=3).content,self.path.read_bytes())
+                    self.assertEqual(server.transfer['requests'],1)
+                self.assertIsNone(server.transfer)
                 self.assertEqual(requests.get(first,timeout=3).status_code,404)
                 with tunnel.serve(self.path,None) as second:
                     self.assertNotEqual(first,second)

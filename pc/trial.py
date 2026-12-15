@@ -68,6 +68,8 @@ def handler_for(fixed_path, fixed_route):
                 self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
             self.end_headers()
             if body:
+                stats=getattr(self.server,'transfer',None)
+                if stats is not None:stats['requests']+=1
                 with path.open('rb') as src:
                     src.seek(start)
                     remaining = end-start+1
@@ -77,7 +79,22 @@ def handler_for(fixed_path, fixed_route):
                             break
                         self.wfile.write(chunk)
                         remaining -= len(chunk)
+                        if stats is not None:stats['bytes']+=len(chunk)
     return MP4
+
+
+def public_probe(path,url):
+    # The notebook and Meta may use different DNS resolvers. A failed local
+    # request alone must not disqualify the file.
+    with path.open('rb') as f:expected=f.read(32)
+    try:
+        with requests.get(url,headers={'Range':'bytes=0-31','Accept-Encoding':'identity'},
+                          timeout=8,stream=True,allow_redirects=False) as response:
+            if response.status_code in (200,206) and response.raw.read(32)==expected:
+                return 'ok'
+            return 'HTTP '+str(response.status_code)
+    except requests.RequestException as exc:
+        return 'DNS' if 'getaddrinfo' in str(exc) or 'NameResolutionError' in str(exc) else type(exc).__name__
 
 
 class SharedTunnel:
@@ -146,6 +163,7 @@ class SharedTunnel:
         with self.lock:
             self.connect(binary)
             route='/'+secrets.token_hex(32)+'.mp4'
+            self.server.transfer=None
             self.server.active=(path,route)
             try:
                 with requests.get(self.local+route,headers={'Range':'bytes=0-0'},
@@ -154,6 +172,12 @@ class SharedTunnel:
                             or len(r.content)!=1):
                         raise RuntimeError('Falha de leitura do MP4 local')
                 if self.proc.poll() is not None:raise TransportError('Túnel encerrado')
+                probe=public_probe(path,self.url+route)
+                for delay in (12,25,45):
+                    if probe=='ok':break
+                    time.sleep(delay)
+                    probe=public_probe(path,self.url+route)
+                self.server.transfer={'probe':probe,'requests':0,'bytes':0}
                 yield self.url+route
                 self.failures=0
             except TransportError:
@@ -161,6 +185,7 @@ class SharedTunnel:
                 raise
             finally:
                 self.server.active=None
+                self.server.transfer=None
                 if self.failures>=3 or self.proc.poll() is not None:self.close()
 
 
@@ -199,6 +224,8 @@ def prepare(token, ig, path, caption, binary, receipt):
             if not cid.isdigit():raise ValueError('Contêiner inválido')
             job = dict(container=cid,account=ACCOUNT,sha256=digest,filename=path.name,
                        strategy='MANUAL',share_to_feed=False,caption=caption,ig=ig,published=False,created=time.time())
+            transfer=getattr(_shared.server,'transfer',None)
+            if transfer is not None:job['transfer']=transfer
             receipt.write_text(json.dumps(job),encoding='utf8')
             for _ in range(40):
                 info=graph(token,cid,fields='status_code,status')
@@ -208,7 +235,11 @@ def prepare(token, ig, path, caption, binary, receipt):
                     receipt.write_text(json.dumps(job),encoding='utf8')
                     return job
                 if status=='ERROR' and '2207077' in str(info.get('status')):
-                    if attempt:raise TransportError('Meta 2207077 · falha no envio')
+                    receipt.write_text(json.dumps(job),encoding='utf8')
+                    if attempt:
+                        if transfer is not None and not transfer['requests']:
+                            raise TransportError('Sem pedido de download · teste externo '+transfer['probe'])
+                        raise TransportError('Meta 2207077 · falha no envio')
                     time.sleep(30)
                     break
                 if status!='IN_PROGRESS':raise RuntimeError(f'Processamento interrompido ({status})')
