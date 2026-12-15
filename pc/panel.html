@@ -58,21 +58,27 @@ details button,details input{margin:4px 0 10px}
 #queue summary{padding:8px 0 2px}
 #queue details{margin-top:7px}
 #problem{color:#ffc4bd}
+#latest a{display:block;padding:14px 0;overflow-wrap:anywhere}
+#latest{margin-top:14px}
+body.browsing #queue{display:none}
+#manual>summary{padding:12px 0}
+[hidden]{display:none!important}
 </style>
-<header><h1>Benedict <span>Shorts</span></h1><small>9:16 · 60 FPS</small></header>
-<nav><button id="homeTab" onclick="tab(false)" aria-pressed="true">Short</button><button id="listTab" onclick="tab(true)" aria-pressed="false">Listas</button></nav>
+<header><h1>Benedict <span>Shorts</span></h1><small>Instagram</small></header>
+<nav><button id="homeTab" onclick="tab(false)" aria-pressed="true">Início</button><button id="listTab" onclick="tab(true)" aria-pressed="false">Jogos</button></nav>
 <aside id="queue" hidden>
 <div class="heading"><strong id="queueState"></strong><small id="queueNext"></small></div>
 <small id="queueStep"></small>
 <p id="problem"></p>
 <progress id="bar"></progress>
 <small id="channelTotal"></small>
-<details><summary>Horários e publicações</summary>
+<div id="latest"></div><details><summary>Horários e histórico</summary>
 <small id="hours"></small><small id="storage"></small><div id="history"></div>
 <button id="pause" onclick="toggleQueue()"></button>
 </details></aside>
 <p id="status"  role="status">Conectando…</p>
-<section id="home">
+<button hidden id="retry" onclick="refresh(true)">Reconectar</button>
+<section id="home"><details id="manual"><summary>Controles manuais</summary>
 <select id="mode" aria-label="Escolha do jogo" hidden><option value="generate">Jogo selecionado</option><option value="random">Jogo aleatório</option></select>
 <button id="generate" disabled onclick="generateShort()">Sortear e gerar Short</button>
 <div id="selection" hidden>
@@ -110,12 +116,12 @@ details button,details input{margin:4px 0 10px}
 <button onclick="pairPhone()">Gerar código de pareamento</button>
 <p id="pin" role="status"></p>
 <small>Digite o código no aplicativo. Um novo pareamento substitui o anterior.</small>
-</details></section>
+</details></details></section>
 <section id="lists" hidden>
 <div id="stats"><button onclick="showStage('Pendente')"><strong id="pending">…</strong>Pendentes</button><button onclick="showStage('Pronto')"><strong id="ready">…</strong>Prontos</button><button onclick="showStage('Concluído')"><strong id="done">…</strong>Concluídos</button></div>
 <input id="search" type="search" placeholder="Pesquisar jogo ou ano">
 <div class="row"><select id="platform" aria-label="Plataforma"><option value="">Plataformas</option></select>
-<select id="source" style="margin:0" aria-label="Gameplay"><option value="">Todos os jogos</option><option value="yes">Com gameplay</option><option value="no">Sem gameplay</option></select></div>
+<select id="source" style="margin:0" aria-label="Gameplay"><option value="">Todos os jogos</option><option value="yes" selected>Com gameplay</option><option value="no">Sem gameplay</option></select></div>
 <small id="count"></small><div id="list"></div>
 <div class="row" id="pager"><button id="prev" onclick="list(page-1)">Anterior</button><button id="next" onclick="list(page+1)">Próxima</button></div>
 </section>
@@ -133,7 +139,7 @@ let games=[],selected,lastSelected,busy=false,loaded=false,revision='',inFlight=
 const current=()=>games.find(g=>g.id===selected)
 const stage=g=>g.done?'Concluído':g.ready?'Pronto':'Pendente'
 async function request(path,data){
- const r=await fetch(path,{headers:{'X-Key':key},method:data?'POST':'GET',body:JSON.stringify(data)})
+ const r=await fetch(path,{signal:data?undefined:AbortSignal.timeout(20000),headers:{'X-Key':key},method:data?'POST':'GET',body:JSON.stringify(data)})
  const j=await r.json()
  if(r.status===409)await refresh(true)
  if(!r.ok)throw Error(j.error||'Acesso expirado. Escaneie o QR Code do notebook novamente.')
@@ -142,6 +148,7 @@ async function request(path,data){
 let listPosition=0, drawnId=''
 function tab(lists){
  if(!$('lists').hidden)listPosition=window.scrollY
+ document.body.classList.toggle('browsing',lists)
  $('lists').hidden=!lists
  $('home').hidden=lists
  $('homeTab').setAttribute('aria-pressed',!lists)
@@ -252,7 +259,7 @@ function list(n=0,keep=false){
   btn.append(label,state)
   btn.classList.toggle('active',g.id===selected)
   btn.onclick=()=>{
-   selected=g.id;draw()
+   selected=g.id;$('manual').open=true;draw()
    for(const item of $('list').children)item.classList.toggle('active',item===btn)
    tab(false)
   }
@@ -265,7 +272,15 @@ function showStage(value){
  list()
 
 }
-for(let k of ['search','platform','source'])$(k).oninput=()=>list()
+let complete=false
+$('source').onchange=()=>{
+ if(!complete&&$('source').value!=='yes'){
+  $('list').replaceChildren()
+  $('count').textContent='Carregando catálogo…'
+  refresh(true)
+ }else list()
+}
+for(let k of ['search','platform'])$(k).oninput=()=>list()
 let schedule={},lastHistory=''
 async function toggleQueue(){
  try{
@@ -298,31 +313,44 @@ function showQueue(q,rows){
  if(key!==lastHistory){
   lastHistory=key
   $('history').replaceChildren()
+  $('latest').replaceChildren()
   for(const h of q.history){
    if(!/^https:\/\/www\.instagram\.com\/(reel|p)\/[a-zA-Z0-9_-]+\/?$/.test(h.url))continue
    const a=document.createElement('a')
    a.href=h.url;a.target='_blank';a.rel='noreferrer'
    a.textContent=h.time+' · '+h.label+' ↗'
-   $('history').append(a)
+   if(!$('latest').firstChild){
+    const label=document.createElement('small')
+    label.textContent='Última publicação'
+    $('latest').append(label,a)
+   }else $('history').append(a)
   }
  }
 }
 async function refresh(full=false){
  const ticket=++inFlight
  try{
- let j=await request(full||!loaded?'/list':'/status')
+ const catalog=complete||$('source').value!=='yes'
+ if(!loaded){
+  const initial=await request('/status')
+  if(ticket!==inFlight)return
+  showQueue(initial.trials)
+ }
+ let j=await request(full||!loaded?(catalog?'/list':'/channel'):'/status')
  if(ticket!==inFlight)return
  if(!j.games&&(revision!==j.revision||busy&&!j.busy))return refresh(true)
+ $('retry').hidden=true
  showQueue(j.trials,j.games)
  $('status').textContent=['Pronto.','Pronto'].includes(j.status)?'':j.status
  $('status').hidden=!$('status').textContent
  $('contact').textContent=j.lastContact?'Última consulta do app · '+new Date(j.lastContact*1000).toLocaleString('pt-BR'):j.paired?'Pareado · aguardando contato do aplicativo':'Celular ainda não pareado'
  if(j.lastContact&&j.lastContact>=pinTime&&pinTime){$('pin').textContent='';pinTime=0}
  if(j.games){
+ complete=catalog
  if(loaded&&j.selected!==lastSelected)selected=j.selected
  lastSelected=j.selected
  revision=j.revision
- games=j.games;selected=selected||j.selected
+ games=j.games;selected=selected||j.trials?.current||j.trials?.history?.[0]?.gid||j.selected
  if(!current())selected=j.selected
  const platform=$('platform').value
  $('platform').replaceChildren(new Option('Plataformas',''))
@@ -331,7 +359,12 @@ async function refresh(full=false){
  loaded=true;list(page,true)
  }
  if(j.games||busy!==j.busy){busy=j.busy;document.querySelectorAll('#home button:not(#copy)').forEach(b=>b.disabled=busy);draw()}
- }catch(e){$('status').hidden=false;$('status').textContent=e.message}
+ }catch(e){
+  if(ticket!==inFlight)return
+  $('retry').hidden=false
+  $('status').hidden=false
+  $('status').textContent=e instanceof TypeError||e.name==='TimeoutError'?'Sem conexão. Confira o Tailscale.':e.message
+ }
 }
 let pinTimer,pinTime=0
 async function pairPhone(){
@@ -400,7 +433,7 @@ let sending=false,polling=false
 async function poll(){
  if(sending||polling||document.hidden)return
  polling=true
- try{await refresh(!loaded)}finally{polling=false}
+ try{await refresh(!loaded||(!complete&&$('source').value!=='yes'))}finally{polling=false}
 }
 document.addEventListener('visibilitychange',poll)
 poll();setInterval(poll,3500)

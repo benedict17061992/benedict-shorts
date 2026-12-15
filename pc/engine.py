@@ -355,11 +355,13 @@ def run(action,data):
     else:raise ValueError('Comando inválido.')
     write(STATE,state)
 
-def snapshot():
+def snapshot(compact=False):
     used=published()
     rows=[]
     cached={p.stem for p in CACHE.iterdir() if p.suffix.lower() in ('.mkv','.mp4','.webm','.mov')}
     for item in GAMES:
+        if compact and not item["videos"] and item["id"] not in state["games"] and item["id"]!=state["selected"]:
+            continue
         g=details(with_trailer(item))
         info=state['games'].get(g['id'],{})
         video=info.get('video')
@@ -418,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get('X-Key',''),token):return self.reply({},403)
         with lock:
             result=dict(trials=automation.summary() if automation else {},paired=bool(phone.key),lastContact=phone.last_contact,revision=revision,status=status,busy=busy,selected=state['selected'])
-            if self.path=='/list':result['games']=snapshot()
+            if self.path in ('/list','/channel'):result['games']=snapshot(self.path=='/channel')
         self.reply(result)
 
     def do_POST(self):
