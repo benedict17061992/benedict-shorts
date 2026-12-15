@@ -39,6 +39,23 @@ class ShortsTests(unittest.TestCase):
         self.assertEqual(q.stamp(q.next_slot(times,t+14*3600,0)),'15/12 09:00')
         self.assertIsNone(q.next_slot([],t,0))
 
+    def test_upload_recovery(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00','13:00'],temporary_link=True)
+        queue=q.Queue(e)
+        slot=q.dt.datetime(2026,12,15,9,tzinfo=q.BRT).timestamp()
+        job=dict(slot=slot,phase='upload',gid='0',label='Test',retries=2)
+        queue.data['job']=job
+        with patch.object(q.time,'time',return_value=slot) as clock, patch.object(queue,'prepare',side_effect=RuntimeError('link')), patch.object(queue,'publish') as publish:
+            queue.tick()
+            self.assertFalse(queue.data.get('paused'))
+            self.assertEqual(job['retries'],3)
+            clock.return_value=slot+1000
+            queue.tick()
+            self.assertEqual(job['slot'],slot+14400)
+            publish.assert_not_called()
+
     def test_queue(self):
         import autotrial as q
         e=self.e

@@ -72,11 +72,14 @@ def temporary_url(path, binary):
     with ThreadingHTTPServer(('127.0.0.1', 0), handler_for(path, route)) as server:
         local = f'http://127.0.0.1:{server.server_port}'
         urls = queue.Queue()
+        connected = threading.Event()
         with subprocess.Popen([str(binary), 'tunnel', '--no-autoupdate', '--protocol', 'http2',
                                '--url', local], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
             def read_log():
                 for line in proc.stdout:
+                    if b'Registered tunnel connection' in line:
+                        connected.set()
                     match = re.search(rb'https://[a-z0-9-]+\.trycloudflare\.com\b', line)
                     if match:
                         urls.put(match[0].decode()+route)
@@ -87,16 +90,18 @@ def temporary_url(path, binary):
                 url = urls.get(timeout=45)
                 if not url:
                     raise RuntimeError('Túnel indisponível')
-                for _ in range(15):
-                    try:
-                        r = requests.head(url, timeout=6, allow_redirects=False)
-                        if r.status_code==200 and r.headers.get('Content-Length')==str(path.stat().st_size):
-                            break
-                    except requests.RequestException:
-                        pass
-                    time.sleep(2)
-                else:
-                    raise RuntimeError('MP4 inacessível pelo link temporário')
+                if not connected.wait(35) or proc.poll() is not None:
+                    raise RuntimeError('Cloudflare não confirmou a conexão')
+                # Local DNS can fail for a new hostname even when Meta can fetch it.
+                # Verify the local file server, then require FINISHED from Meta.
+                with requests.get(local+route, headers={'Range':'bytes=0-0'},
+                                  stream=True, timeout=5, allow_redirects=False) as r:
+                    if (r.status_code!=206 or r.headers.get('Content-Range')!=f'bytes 0-0/{path.stat().st_size}'
+                            or len(r.content)!=1):
+                        raise RuntimeError('Falha de leitura do MP4 local')
+                time.sleep(4)
+                if proc.poll() is not None:
+                    raise RuntimeError('Túnel encerrado')
                 yield url
             finally:
                 if proc.poll() is None:

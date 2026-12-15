@@ -84,7 +84,7 @@ class Queue:
         space=shutil.disk_usage(self.e.HOME).free/1024**3
         storage=f'{space:.1f} GB livres · {d.get("freed",0)/1024**2:.0f} MB liberados pelo app'
         return dict(storage=storage,times=times,paused=d.get('paused',False),alert=d.get('alert'),
-            next=stamp(when) if when else '',step=self.step or ('Pronto para publicar · ' if job.get('phase')=='ready' else '')+job.get('label',''),
+            next=stamp(when) if when else '',step=self.step or (job.get('retry_note','') if self.deadline>time.time() else '') or ('Pronto para publicar · ' if job.get('phase')=='ready' else '')+job.get('label',''),
             history=d.get('history',[])[:8],current=job.get('gid'),skipped=len(d.get('skipped',{})))
 
     def eligible(self):
@@ -137,13 +137,16 @@ class Queue:
                     self.data.pop('job')
                     self.data['failures']=self.data.get('failures',0)+1
                     if self.data['failures']>=3:
-                        self.alert('Três tentativas de geração falharam. Confira downloads e capas.')
+                        self.deadline=time.time()+180
+                        self.data['failures']=0
+                        self.save()
+                        e.log('Geração indisponível. Nova tentativa em 3 min.')
                     else:self.save()
                 return
             self.data['failures']=0
             job.update(phase='upload')
             with e.lock:self.save()
-        if self.data.get('paused') or time.time()>job['slot']+GRACE:return
+        if self.data.get('paused') or time.time()>job.get('until',job['slot']+GRACE):return
         self.check(job)
         self.step='Enviando à Meta · '+job['label']
         e.log(self.step)
@@ -151,7 +154,7 @@ class Queue:
         verify_opening(e.FF,e.output_path(e.state['games'][gid]['file']))
         receipt=trial.prepare_game(e,gid,worker=True)
         with e.lock:
-            job.update(phase='ready',receipt=receipt)
+            job.update(phase='ready',receipt=receipt,retries=0)
             self.save()
             e.log('Trial pronto para '+stamp(job['slot']))
 
@@ -171,7 +174,7 @@ class Queue:
             raise ValueError('Contêiner indisponível')
         with e.lock:
             now=time.time()
-            if self.data.get('paused') or not job['slot']<=now<=job['slot']+GRACE:return
+            if self.data.get('paused') or not job['slot']<=now<=job.get('until',job['slot']+GRACE):return
             job.update(phase='sending',attempt=now)
             self.save()  # durable before POST: never retry an ambiguous submission
         self.step='Publicando Trial · '+job['label']
@@ -232,11 +235,17 @@ class Queue:
             slot=job['slot'] if job else next_slot(times,now,d.get('last',0))
             if not slot or slot-now>LEAD:return
             if job and job['phase']!='verify':
-                if now>slot+GRACE or dt.datetime.fromtimestamp(slot,BRT).strftime('%H:%M') not in times:
+                if now>job.get('until',slot+GRACE) or dt.datetime.fromtimestamp(slot,BRT).strftime('%H:%M') not in times:
                     d['last']=slot
-                    d.pop('job')
+                    following=next_slot(times,now,slot)
+                    if following and job['phase']=='upload' and job.get('retries') and not job.get('rolled'):
+                        job.update(slot=following,retries=0,rolled=True)
+                        job.pop('until',None)
+                        job.pop('retry_note',None)
+                    else:
+                        d.pop('job')
                     self.save()
-                    e.log('Horário encerrado. Nenhuma publicação atrasada.')
+                    e.log('Horário encerrado. Fila ativa para o próximo horário.')
                     return
                 if job['phase']=='ready' and now<slot:return
             e.busy=True
@@ -262,10 +271,23 @@ class Queue:
             reason=str(exc)[:130] if isinstance(exc,(ValueError,RuntimeError)) else type(exc).__name__
             if phase=='sending':
                 self.alert('Envio incerto · '+job['label']+' · não será reenviado')
-            elif phase in ('upload','verify') and job.get('retries',0)<2:
-                job['retries']=job.get('retries',0)+1
-                self.deadline=time.time()+45
-                e.log('Tentando de novo em 45 s · '+reason)
+            elif phase in ('upload','verify','ready') and not isinstance(exc,ValueError):
+                # Only retry before the publish POST, or read back a known media ID.
+                count=job.get('retries',0)+1
+                delay=min(180,30*2**min(count-1,3))
+                self.deadline=time.time()+delay
+                with e.lock:
+                    job.update(retries=count,retry_note=f'Nova tentativa às {stamp(self.deadline)} · {reason}')
+                    self.save()
+                    e.log(job['retry_note'])
+            elif phase in ('upload','ready'):
+                with e.lock:
+                    d.setdefault('skipped',{})[job['gid']]=time.time()+86400
+                    failed=dict(time=stamp(time.time()),label=job['label'],error=reason)
+                    d['failures_log']=([failed]+d.get('failures_log',[]))[:20]
+                    d.pop('job')
+                    self.save()
+                    e.log('Short inválido, seguindo a fila · '+reason)
             else:
                 self.alert(('Confira o feed · ' if phase=='verify' else 'Fila pausada · ')+reason)
         finally:
