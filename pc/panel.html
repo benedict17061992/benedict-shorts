@@ -293,8 +293,9 @@ async function toggleQueue(){
 function showQueue(q,rows){
  if(!q||!q.times)return
  schedule=q
- $('reserve').textContent='Reserva · '+(q.stock||0)+'/12 prontos · '+(q.backup||[]).length+' em revisão'
- $('stockList').textContent=[q.building?'Produzindo · '+q.building:'',...(q.stockNames||[]),...(q.backup||[]).map(b=>'Revisar · '+b.label+' — '+b.error)].filter(Boolean).join('\n')
+ const reviews=q.backup||[],automaticCount=reviews.filter(b=>b.automatic).length
+ $('reserve').textContent='Reserva · '+(q.stock||0)+'/12 prontos · '+automaticCount+' para retomar · '+(reviews.length-automaticCount)+' em revisão'
+ $('stockList').textContent=[q.building?'Produzindo · '+q.building:'',...(q.stockNames||[]),...reviews.map(b=>(b.automatic?'Retomada automática · ':'Revisar · ')+b.label+' — '+b.error)].filter(Boolean).join('\n')
  $('queue').hidden=false
  $('queueState').textContent='Trials · '+(!q.times.length?'Desativado':q.paused?'Pausado':'Automático')
  $('queueNext').textContent=q.paused||!q.next?'':'Próximo · '+q.next

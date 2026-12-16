@@ -145,7 +145,8 @@ class ShortsTests(unittest.TestCase):
         for gid,phase in [('0','upload'),('1','sending')]:
             e.state['games'][gid]=dict(state='generated')
             queue.park(dict(gid=gid,phase=phase,label='Test'),'Túnel indisponível')
-        with patch.object(queue,'check'):
+        queue.data['backup']['0']['retry_after']=0
+        with patch.object(queue,'check',return_value=(self.g,'clip.mp4')),patch('layout.verify_opening'):
             queue.recover_transport()
             queue.recover_transport()
         self.assertEqual(queue.stock(),[dict(gid='0',label='Test')])
@@ -197,6 +198,44 @@ class ShortsTests(unittest.TestCase):
             self.assertEqual(prep.call_args.args[0]['gid'],'1')
             self.assertEqual(queue.data['job']['slot'],slot)
             self.assertFalse(queue.data.get('paused'))
+
+    def test_recover_only_before_publication(self):
+        import autotrial as q
+        queue=q.Queue(self.e)
+        row=dict(gid='0',label='Test',phase='upload',error='Processamento interrompido (ERROR)')
+        queue.data['backup']={'0':row}
+        for key in ('attempt','media','container'):
+            row[key]='42'
+            self.assertIsNone(queue.candidate('upload'))
+            row.pop(key)
+        self.assertEqual(queue.candidate('upload'),row)
+        self.assertTrue(queue.summary()['backup'][0]['automatic'])
+        queue.data['history']=[{'gid':'0'}]
+        self.assertIsNone(queue.candidate('upload'))
+        queue.data['history']=[]
+        queue.data['recovered']={'0':2}
+        self.assertFalse(queue.summary()['backup'][0]['automatic'])
+        self.assertIsNone(queue.candidate('upload'))
+
+    def test_repair_render_and_cooldown(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        queue=q.Queue(e)
+        e.state['games']['0']=dict(state='generated',file='clip.mp4')
+        row=dict(gid='0',label='Test',phase='opening',error='Imagem uniforme no quadro 1')
+        queue.data['backup']={'0':row}
+        e.status='Erro: Imagem uniforme no quadro 1'
+        with patch.object(e,'render',side_effect=[False,True]) as render,patch.object(queue,'check'):
+            queue.produce()
+            self.assertEqual(render.call_count,2)
+            self.assertTrue(render.call_args.args[1])
+        self.assertEqual(len(queue.stock()),1)
+        self.assertNotIn('0',queue.data['backup'])
+        queue.park(dict(gid='1',label='Second',phase='render'),'Falha no download do canal')
+        self.assertIsNone(queue.candidate('render'))
+        queue.data['backup']['1']['retry_after']=0
+        self.assertEqual(queue.candidate('render')['gid'],'1')
 
     def test_stock_limit(self):
         import autotrial as q

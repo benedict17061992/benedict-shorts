@@ -85,7 +85,7 @@ class Queue:
         space=shutil.disk_usage(self.e.HOME).free/1024**3
         storage=f'{space:.1f} GB livres · {d.get("freed",0)/1024**2:.0f} MB liberados pelo app'
         return dict(batch=daily.summary(d,stamp),stock=len(self.stock()),stockNames=[i['label'] for i in self.stock()],
-            building=d.get('building',{}).get('label'),backup=list(d.get('backup',{}).values()),storage=storage,times=times,paused=d.get('paused',False),alert=d.get('alert'),
+            building=d.get('building',{}).get('label'),backup=[self.review_item(row) for row in d.get('backup',{}).values()],storage=storage,times=times,paused=d.get('paused',False),alert=d.get('alert'),
             next=stamp(when) if when else '',step=self.step or (job.get('retry_note','') if self.deadline>time.time() else '') or ('Pronto para publicar · ' if job.get('phase')=='ready' else '')+job.get('label',''),
             history=d.get('history',[])[:8],current=job.get('gid'),skipped=len(d.get('skipped',{})))
 
@@ -126,6 +126,9 @@ class Queue:
         if 'yt-dlp' in reason:reason='Falha no download do canal'
         row=dict(gid=job['gid'],label=job['label'],time=stamp(time.time()),error=reason[:200],
                  phase=job.get('phase'),media=job.get('media'),container=job.get('receipt',{}).get('container'))
+        if job.get('attempt'):row['attempt']=True
+        if row['phase'] in ('upload','render','opening'):
+            row['retry_after']=time.time()+3600
         d.setdefault('backup',{})[job['gid']]=row
         d.setdefault('skipped',{})[job['gid']]=time.time()+86400
         d['failures_log']=([row]+d.get('failures_log',[]))[:40]
@@ -142,19 +145,31 @@ class Queue:
                 if shutil.disk_usage(e.HOME).free<5*1024**3:
                     e.log('Produção aguardando espaço. Fila de publicação ativa.')
                     return 120
-                pool=self.eligible()
-                if not pool:return 180
-                g=random.choice(pool)
-                item=dict(gid=g['id'],label=e.details(g)['name']+' · '+g['platform'],phase='render')
+                if self.recover_transport():return 2
+                retry=self.candidate('render')
+                if retry:
+                    gid=retry['gid']
+                    item=dict(gid=gid,label=retry['label'],phase='render',
+                              repair=retry['phase']=='opening' or bool(e.state['games'].get(gid,{}).get('file')))
+                    self.reclaim(retry)
+                else:
+                    pool=self.eligible()
+                    if not pool:return 180
+                    g=random.choice(pool)
+                    item=dict(gid=g['id'],label=e.details(g)['name']+' · '+g['platform'],phase='render')
                 d['building']=item
                 self.save()
             gid=item['gid']
         try:
-            if e.state['games'].get(gid,{}).get('state')!='generated':
-                if not e.render(e.game(gid),False,worker=True):raise ValueError(e.status)
+            if item.get('repair') or e.state['games'].get(gid,{}).get('state')!='generated':
+                for attempt in range(3):
+                    if e.render(e.game(gid),bool(item.get('repair')),worker=True):break
+                    if not any(t in e.status for t in ('Imagem uniforme','Fundo sem gameplay')) or attempt==2:
+                        raise ValueError(e.status)
             self.check(item)
         except Exception as exc:
             with e.lock:
+                if item.get('repair'):item['phase']='opening'
                 self.park(item,str(exc) if isinstance(exc,ValueError) else type(exc).__name__)
                 d.pop('building',None)
                 self.save()
@@ -165,22 +180,71 @@ class Queue:
             self.save()
         return 2
 
+    def review_item(self,row):
+        kind=self.retry_kind(row)
+        reason=row['error']
+        if 'yt-dlp' in reason:reason='Falha no download do canal'
+        if kind=='upload':reason='Revalidar para envio pelo Drive'
+        if row.get('phase')=='opening' and kind:reason='Escolher outro trecho'
+        if kind and row.get('retry_after',0)>time.time():
+            reason+=' · após '+stamp(row['retry_after'])
+        return dict(gid=row['gid'],label=row['label'],error=reason,automatic=bool(kind))
+
+    def retry_kind(self,row):
+        gid=row['gid']
+        if (row.get('attempt') or row.get('media') or row.get('container') or self.reserved(gid)
+                or any(h.get('gid')==gid for h in self.data.get('history',[]))
+                or self.data.get('recovered',{}).get(gid,0)>=2):
+            return None
+        phase,error=row.get('phase'),row.get('error','')
+        if phase=='upload' and error in ('Túnel indisponível','Meta 2207077 · falha no envio',
+                                         'Processamento interrompido (ERROR)'):
+            return 'upload'
+        if phase=='opening' or (phase=='render' and any(x in error for x in
+                ('yt-dlp','Falha no download','Capa não encontrada','Imagem uniforme','Fundo sem gameplay'))):
+            return 'render'
+
+    def candidate(self,kind):
+        rows=self.data.get('backup',{}).items()
+        for gid,row in sorted(rows,key=lambda pair:pair[1].get('phase')!='opening'):
+            if self.retry_kind(row)!=kind or row.get('retry_after',0)>time.time():continue
+            try:
+                g=self.e.game(gid)
+                if (g.get('credit') or not g['videos'] or self.e.pair(g) in self.e.published()
+                        or gid in self.e.state.get('prior_channel_matches',{})):continue
+                if any(self.e.pair(g)==self.e.pair(self.e.game(x['gid'])) for x in
+                       self.stock()+self.data.get('later',[])+[self.data.get('job',{})] if x.get('gid')):continue
+            except (KeyError,StopIteration):continue
+            return row
+
+    def reclaim(self,row):
+        gid=row['gid']
+        counts=self.data.setdefault('recovered',{})
+        counts[gid]=counts.get(gid,0)+1
+        self.data['backup'].pop(gid)
+        self.data.get('skipped',{}).pop(gid,None)
+
     def recover_transport(self):
-        # Reclaim only pre-publication failures caused by tunnel provisioning.
-        d=self.data
         with self.e.lock:
-            changed=False
-            for gid,row in list(d.get('backup',{}).items()):
-                if len(self.stock())>=12:break
-                if row.get('phase')!='upload' or row.get('error')!='Túnel indisponível':continue
-                if self.reserved(gid) or self.e.state['games'].get(gid,{}).get('state')!='generated':continue
-                try:self.check(row)
-                except (ValueError,KeyError,OSError,subprocess.SubprocessError,StopIteration):continue
-                self.stock().append(dict(gid=gid,label=row['label']))
-                del d['backup'][gid]
-                d.get('skipped',{}).pop(gid,None)
-                changed=True
-            if changed:self.save()
+            if len(self.stock())>=12 or self.data.get('paused') or self.e.busy:return
+            row=self.candidate('upload')
+            if not row:return
+            gid=row['gid']
+            try:
+                _,path=self.check(row)
+                from layout import verify_opening
+                verify_opening(self.e.FF,path)
+            except (ValueError,KeyError,OSError,subprocess.SubprocessError,StopIteration) as exc:
+                row.update(phase='opening' if isinstance(exc,ValueError) and
+                           ('quadro' in str(exc) or 'gameplay' in str(exc)) else 'inspect',
+                           error='Conferir vídeo · '+type(exc).__name__)
+                self.save()
+                return
+            self.reclaim(row)
+            self.stock().append(dict(gid=gid,label=row['label']))
+            self.save()
+            self.e.log('Recuperado para a reserva · '+row['label'])
+            return True
 
     def refill(self):
         while True:
@@ -404,8 +468,6 @@ class Queue:
 
     def loop(self):
         import threading
-        try:self.recover_transport()
-        except Exception as exc:self.e.log('Verificar reserva · '+type(exc).__name__)
         threading.Thread(target=self.refill,daemon=True).start()
         while True:
             try:self.tick()

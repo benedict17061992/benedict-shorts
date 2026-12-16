@@ -39,7 +39,7 @@ def sweep(e,data,now=None):
         for p in e.CACHE.iterdir():
             match=PART.fullmatch(p.name) or fragments.fullmatch(p.name)
             if match and match[1] in known and match[1] not in protected:
-                age=600 if match[1] in failed else 86400
+                age=600 if match[1] in failed else (21600 if p.name.endswith(".part") else 86400)
                 freed+=remove(p,e.CACHE,now-age)
         render=e.HOME/'render'
         for name in ('bg.ppm','output.mp4'):

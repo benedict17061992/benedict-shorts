@@ -76,7 +76,7 @@ def selected_original(g):
 def source(g,alternate):
     info=state['games'].get(g['id'],{})
     v=info.get('video') if alternate else None
-    if v not in g['videos']:v=random.choice(g['videos'])
+    if v not in g['videos']:v=random.choice([p.stem for p in originals(g)] or g['videos'])
     for path in originals(g):
         if path.stem==v:
             probe(path)
@@ -88,7 +88,10 @@ def source(g,alternate):
     last_download=HOME/'download.log'
     if last_download.exists():last_download.replace(HOME/'download.previous.log')
     with last_download.open('w') as f:
-        subprocess.run(cmd+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            subprocess.run(cmd+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            raise ValueError('Falha no download do canal') from None
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):
@@ -151,7 +154,7 @@ def render(g,alternate,keep_start=False,worker=False):
             if not span:raise ValueError("O vídeo inteiro já foi usado.")
             previous=info.get('start',0)
             if abs(start-previous)<min(15,span/3):start=span if previous<span/2 else 0
-        if worker and duration>80:
+        if worker and duration>80 and not alternate:
             # Avoid sampling opening titles and closing credits when possible.
             start=random.uniform(min(span*.25,120),span-min(span*.15,60))
         if g.get('credit') and not keep_start:

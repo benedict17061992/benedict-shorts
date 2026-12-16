@@ -73,7 +73,10 @@ def lookup(g):
     if not INDEX.exists():return None
     if _index is None:_index=json.loads(INDEX.read_text(encoding='utf8'))
     games,titles=_index
-    ids=titles.get(g['platform']+'|'+catalog.identity(g['name']),[])
+    key=g['platform']+'|'+catalog.identity(g['name'])
+    if key=='Xbox 360|shrekforeverafter':
+        key+='thefinalchapter'
+    ids=titles.get(key,[])
     candidates=[games[k] for k in ids]
     if len(candidates)>1 and g['year']:
         candidates=[c for c in candidates if c[2]==g['year']]
@@ -144,6 +147,18 @@ def secondary(g):
     return ['https://raw.githubusercontent.com/libretro-thumbnails/'+repo+'/master/'+requests.utils.quote(path) for _,path in sorted(entries)]
 
 def resolve(g):
+    if g['platform']=='Nintendo Switch 2' and catalog.identity(g['name'])=='digimonstorytimestranger':
+        target=ROOT/'digimon-time-stranger-switch2.jpg'
+        try:
+            if not target.exists():
+                response=requests.get('https://www.4gamer.net/games/981/G098145/screenshot_3.jpg',timeout=15)
+                response.raise_for_status()
+                with Image.open(BytesIO(response.content)) as im:
+                    if im.size!=(926,1500):return None
+                    im.verify()
+                target.write_bytes(response.content)
+            return target
+        except (OSError,requests.RequestException):pass
     import hashlib
     path=primary(g)
     if path:return path
