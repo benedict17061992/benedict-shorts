@@ -149,18 +149,23 @@ def render(g,alternate,keep_start=False,worker=False):
         src=source(g,alternate or keep_start);duration=probe(src)
         info=state["games"].get(g["id"],{})
         span=max(0,duration-65)
-        start=random.uniform(0,span)
-        if alternate:
-            if not span:raise ValueError("O vídeo inteiro já foi usado.")
-            previous=info.get('start',0)
-            if abs(start-previous)<min(15,span/3):start=span if previous<span/2 else 0
-        if worker and duration>80 and not alternate:
-            # Avoid sampling opening titles and closing credits when possible.
-            start=random.uniform(min(span*.25,120),span-min(span*.15,60))
-        if g.get('credit') and not keep_start:
+        previous=info.get('start',0) if alternate else None
+        if alternate and not span:raise ValueError("O vídeo inteiro já foi usado.")
+        if keep_start:
+            start=info["start"]
+        elif g.get('credit'):
             log('Analisando movimento e cortes do trailer')
-            start=trailers.best_start(FF,src,duration,info.get('start') if alternate else None)
-        if keep_start:start=info["start"]
+            start=trailers.best_start(FF,src,duration,previous)
+        else:
+            import gameplay
+            log('Escolhendo trecho por movimento, áudio e continuidade')
+            start=gameplay.best_start(FF,src,duration,previous)
+            if start is None:
+                # A decoder timeout must not stop the queue.
+                log('Análise indisponível · usando seleção de reserva')
+                start=random.uniform(min(span*.25,120),span-min(span*.15,60))
+                if alternate and abs(start-previous)<min(15,span/3):
+                    start=span if previous<span/2 else 0
         background(g,cover,work/"bg.ppm")
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=fps=60:start_time=0[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
