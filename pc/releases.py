@@ -43,7 +43,7 @@ def integrate(db,platform,entries,legacy,records):
         g.update(watched=True,tag=platform.replace(' ',''))
         if video==PILOT:
             g['cover']='https://cdn.idealo.com/folder/Product/210883/4/210883435/s11_produktbild_max/stranger-than-heaven-ps5.jpg'
-        if not first:g['priority']=True
+        if not first and platform=='PS5 Pro':g['priority']=True
         games[video]=g
 
 

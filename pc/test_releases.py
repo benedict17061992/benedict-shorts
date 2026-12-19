@@ -28,6 +28,11 @@ class Releases(unittest.TestCase):
         self.assertNotIn('priority',games['aaaaaaaaaaa'])
         self.assertEqual(games['aaaaaaaaaaa']['tag'],'PS5Pro')
 
+    def test_new_base_ps5_upload_stays_in_regular_draw(self):
+        db={'scans':{'PS5':1}}
+        releases.integrate(db,'PS5',[('aaaaaaaaaaa','Example | PS5 Gameplay')],[],{})
+        self.assertNotIn('priority',db['games']['aaaaaaaaaaa'])
+
     def test_preserve_published_id(self):
         rows=[('aaaaaaaaaaa','A | PS5'),('bbbbbbbbbbb','A | PS5')]
         old=releases.catalog.parse([v+' | PS5 Gameplays | '+t for v,t in rows])
