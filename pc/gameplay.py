@@ -110,7 +110,7 @@ def choose(options):
     return random.choice(top)[2] if top else None
 
 
-def best_start(ff,path,duration,previous=None):
+def best_start(ff,path,duration,previous=None,audio_source=None):
     if duration<=CLIP:return 0
     deadline = time.monotonic()+180
     options = []
@@ -129,10 +129,36 @@ def best_start(ff,path,duration,previous=None):
         try:
             video = read(ff,path,start,length,['-an','-vf','fps=2,scale=96:54,format=gray','-f','rawvideo'],deadline)
             try:
-                audio = read(ff,path,start,length,['-vn','-ac','1','-ar',str(RATE),'-f','s16le'],deadline)
+                audio = read(ff,audio_source or path,start,length,['-vn','-ac','1','-ar',str(RATE),'-f','s16le'],deadline)
             except (subprocess.SubprocessError,TimeoutError):
                 audio = b''
             options.extend(ranked(list(features(video,audio)),start,duration,previous))
         except (subprocess.SubprocessError,TimeoutError):
             if time.monotonic()>=deadline:break
     return choose(options)
+
+
+def select_clip(ff,probe,path,duration,previous=None,*,preview=False):
+    # For heavy YouTube sources, analyze a small synchronized copy only.
+    # Audio and final rendering always use the original file.
+    from pathlib import Path
+    import tempfile
+    import re
+    if (duration>CLIP and (preview or path.stat().st_size>1_000_000_000) and
+            re.fullmatch(r'[a-zA-Z0-9_-]{11}',path.stem)):
+        try:
+            with tempfile.TemporaryDirectory(prefix='short-scan-') as root:
+                cmd=['yt-dlp','--no-playlist','--no-progress','--retries','2','--fragment-retries','2',
+                     '-f','bestvideo[height<=240]/bestvideo[height<=360]',
+                     '-o',str(Path(root)/'scan.%(ext)s')]
+                node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
+                if node.exists():cmd+=['--js-runtimes','node:'+str(node)]
+                subprocess.run(cmd+['https://www.youtube.com/watch?v='+path.stem],
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=150,check=True,
+                               creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                for proxy in Path(root).glob('scan.*'):
+                    if abs(probe(proxy)-duration)<2:
+                        result=best_start(ff,proxy,duration,previous,audio_source=path)
+                        if result is not None:return result
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):pass
+    return best_start(ff,path,duration,previous)

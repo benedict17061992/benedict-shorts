@@ -26,6 +26,7 @@ def refresh(target):
     lists=json.loads(Path(__file__).with_name('playlists.json').read_text(encoding='utf-8-sig'))
     lines=[]
     for p in lists['playlists']:
+        if p.get('watch'):continue
         result=subprocess.check_output(['yt-dlp','--encoding','utf-8','--flat-playlist','--print','%(id)s | %(playlist_title)s | %(title)s',p['url']],encoding='utf8')
         if not result.strip():raise ValueError('Playlist vazia')
         lines.extend(result.splitlines())

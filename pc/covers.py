@@ -147,6 +147,7 @@ def secondary(g):
     return ['https://raw.githubusercontent.com/libretro-thumbnails/'+repo+'/master/'+requests.utils.quote(path) for _,path in sorted(entries)]
 
 def resolve(g):
+    if g['platform']=='PS5 Pro':g=dict(g,platform='PS5')
     if g['platform']=='Nintendo Switch 2' and catalog.identity(g['name'])=='digimonstorytimestranger':
         target=ROOT/'digimon-time-stranger-switch2.jpg'
         try:

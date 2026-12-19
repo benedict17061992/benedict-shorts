@@ -84,7 +84,11 @@ class Queue:
         when=job.get('slot') or next_slot(times,time.time(),d.get('last',0))
         space=shutil.disk_usage(self.e.HOME).free/1024**3
         storage=f'{space:.1f} GB livres · {d.get("freed",0)/1024**2:.0f} MB liberados pelo app'
-        return dict(batch=daily.summary(d,stamp),stock=len(self.stock()),stockNames=[i['label'] for i in self.stock()],
+        extra=d.get('extra',{})
+        progress={'render':'Produzindo','upload':'Enviando','ready':'Pronto','sending':'Publicando','verify':'Verificando'}
+        extra_text=(progress.get(extra.get('phase'),'')+' · '+extra.get('label','')+
+                    (' · '+extra['retry_note'] if extra.get('retry_note') else '')) if extra else ''
+        return dict(extra=extra_text,batch=daily.summary(d,stamp),stock=len(self.stock()),stockNames=[i['label'] for i in self.stock()],
             building=d.get('building',{}).get('label'),backup=[self.review_item(row) for row in d.get('backup',{}).values()],storage=storage,times=times,paused=d.get('paused',False),alert=d.get('alert'),
             next=stamp(when) if when else '',step=self.step or (job.get('retry_note','') if self.deadline>time.time() else '') or ('Pronto para publicar · ' if job.get('phase')=='ready' else '')+job.get('label',''),
             history=d.get('history',[])[:8],current=job.get('gid'),skipped=len(d.get('skipped',{})))
@@ -119,13 +123,14 @@ class Queue:
         self.save()
 
     def reserved(self,gid):
-        return any(x.get('gid')==gid for x in self.stock()+self.data.get('later',[])+[self.data.get('building',{}),self.data.get('job',{})])
+        return any(x.get('gid')==gid for x in self.stock()+self.data.get('later',[])+[self.data.get('building',{}),self.data.get('extra',{}),self.data.get('job',{})])
 
     def park(self,job,reason):
         d=self.data
         if 'yt-dlp' in reason:reason='Falha no download do canal'
         row=dict(gid=job['gid'],label=job['label'],time=stamp(time.time()),error=reason[:200],
                  phase=job.get('phase'),media=job.get('media'),container=job.get('receipt',{}).get('container'))
+        if job.get('extra'):row['extra']=True
         if job.get('attempt'):row['attempt']=True
         if row['phase'] in ('upload','render','opening'):
             row['retry_after']=time.time()+3600
@@ -192,7 +197,7 @@ class Queue:
 
     def retry_kind(self,row):
         gid=row['gid']
-        if (row.get('attempt') or row.get('media') or row.get('container') or self.reserved(gid)
+        if (row.get('extra') or row.get('attempt') or row.get('media') or row.get('container') or self.reserved(gid)
                 or any(h.get('gid')==gid for h in self.data.get('history',[]))
                 or self.data.get('recovered',{}).get(gid,0)>=2):
             return None
@@ -246,9 +251,93 @@ class Queue:
             self.e.log('Recuperado para a reserva · '+row['label'])
             return True
 
+    def priority(self):
+        """Run only in the refill thread. Never replace the normal schedule."""
+        e,d=self.e,self.data
+        now=time.time()
+        with e.lock:
+            times=self.options()
+            if not times or d.get('paused') or e.busy or d.get('building'):return False
+            job=d.get('extra')
+            if not job:
+                for g in e.GAMES:
+                    if not g.get('priority'):continue
+                    gid=g['id']
+                    if self.reserved(gid):continue
+                    old=d.get('backup',{}).get(gid)
+                    if old:
+                        if not (old.get('extra') and old.get('phase')=='render'
+                                and 'Dados pendentes' in old.get('error','')
+                                and all(e.details(g).get(k) for k in ('year','publisher','developer'))):continue
+                        d['backup'].pop(gid)
+                    if any(x.get('video') in g['videos'] and x.get('state')=='published'
+                           for x in e.state['games'].values()):continue
+                    if e.pair(g) in e.published():continue
+                    job=dict(gid=gid,label=g['name']+' · '+g['platform'],extra=True,phase='render')
+                    d['extra']=job
+                    self.save()
+                    break
+            if not job:return False
+            if job.get('retry_at',0)>now:return False
+            if job['phase']=='sending':
+                self.park(job,'Envio incerto. Conferir no Instagram antes de repetir.')
+                d.pop('extra')
+                self.save()
+                return False
+            # Leave time for regular publication and its verification.
+            slot=d.get('job',{}).get('slot') or next_slot(times,now-GRACE,d.get('last',0))
+            if slot and slot-900<=now<=slot+GRACE:return False
+            gid=job['gid']
+            phase=job['phase']
+            if phase!='render':e.busy=True
+        try:
+            if phase=='render':
+                if e.state['games'].get(gid,{}).get('state')!='generated':
+                    for _ in range(3):
+                        if e.render(e.game(gid),False,worker=True):break
+                        if not any(t in e.status for t in ('Imagem uniforme','Fundo sem gameplay')):
+                            raise ValueError(e.status)
+                    else:raise ValueError(e.status)
+                self.check(job)
+                with e.lock:
+                    job.update(phase='upload',retries=0)
+                    job.pop('retry_note',None)
+                    self.save()
+            elif phase=='upload':
+                self.check(job)
+                from layout import verify_opening
+                verify_opening(e.FF,e.output_path(e.state['games'][gid]['file']))
+                receipt=trial.prepare_game(e,gid,worker=True)
+                with e.lock:
+                    job.update(phase='ready',receipt=receipt,retries=0)
+                    self.save()
+            elif phase=='ready':
+                job.update(slot=now,until=now+GRACE)
+                self.publish(job)
+            elif phase=='verify':
+                token,_=trial.credentials()
+                self.verify(job,token)
+            else:raise ValueError('Estado desconhecido')
+        except Exception as exc:
+            with e.lock:
+                reason=str(exc)[:140] if isinstance(exc,(RuntimeError,ValueError)) else type(exc).__name__
+                count=job.get('retries',0)+1
+                if job['phase']=='sending' or count>=3:
+                    self.park(job,'Conferir publicação no Instagram' if job['phase']=='sending' else reason)
+                    d.pop('extra',None)
+                else:
+                    job.update(retries=count,retry_at=time.time()+count*300,retry_note=reason)
+                self.save()
+        finally:
+            if phase!='render':
+                with e.lock:
+                    e.busy=False
+                    self.step=''
+        return True
+
     def refill(self):
         while True:
-            try:delay=self.produce()
+            try:delay=2 if self.priority() else self.produce()
             except Exception as exc:
                 self.e.log('Falha na reserva · '+type(exc).__name__)
                 delay=60
@@ -279,7 +368,7 @@ class Queue:
         used.update(e.pair(g) for g in e.GAMES if g['id'] in e.state.get('prior_channel_matches',{})
                     or e.state['games'].get(g['id'],{}).get('file'))
         skipped=self.data.get('skipped',{})
-        return [g for g in e.GAMES if g['videos'] and g['id'] not in self.data.get('backup',{}) and e.pair(g) not in used
+        return [g for g in e.GAMES if g['videos'] and not g.get('priority') and g['id'] not in self.data.get('backup',{}) and e.pair(g) not in used
                 and skipped.get(g['id'],0)<time.time()
                 and all(e.details(g).get(f) for f in ('year','publisher','developer'))]
 
@@ -361,8 +450,12 @@ class Queue:
             row['confirmed']=time.time()
             row['sha256']=job.get('receipt',{}).get('sha256')
             d['history']=[row]+[h for h in d.get('history',[]) if h['media']!=row['media']][:99]
-            d['last']=job['slot']
-            d.pop('job')
+            if job.get('extra'):
+                row['extra']=True
+                d.pop('extra')
+            else:
+                d['last']=job['slot']
+                d.pop('job')
             self.save()
             e.log('Publicado no Instagram · '+job['label'])
 
@@ -371,7 +464,7 @@ class Queue:
         e=self.e
         times=self.options()
         now=time.time()
-        if not e.busy and not self.data.get('building') and now>=self.next_cleanup:
+        if not e.busy and not self.data.get('building') and self.data.get('extra',{}).get('phase')!='render' and now>=self.next_cleanup:
             self.next_cleanup=now+600
             try:
                 freed=maintenance.sweep(e,self.data,now)

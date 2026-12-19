@@ -15,6 +15,10 @@ import requests
 FIELDS=('year','publisher','developer')
 PLATFORMS={'PS':'PS1','PS2':'PS2','PS3':'PS3','X360':'Xbox 360','XB':'Xbox','Wii':'Wii','PC':'PC'}
 OFFICIAL={
+    # PlayStation Store and Wikipedia, 2026-12-18: prologue demo released Dec 17.
+    ('PS5 Pro','STRANGER THAN HEAVEN'):(
+        'https://store.playstation.com/en-us/product/JP0177-PPSA41114_00-DEMO000000000000',
+        dict(year='2026',publisher='SEGA',developer='Ryu Ga Gotoku Studio')),
     ('PC',"ASSASSIN'S CREED SHADOWS"):(
         'https://quebec.ubisoft.com/en/assassins-creed-shadows-is-here/',
         {'year':'2025'}),
@@ -163,7 +167,7 @@ class Auditor:
         self.reports={}
 
     def build(self,games,wiki,save_report=True):
-        wanted={(g['platform'],key(g['name'])) for g in games}
+        wanted={('PS5' if g['platform']=='PS5 Pro' else g['platform'],key(g['name'])) for g in games}
         buckets=defaultdict(lambda:defaultdict(list))
         def add(src,platform,name,year,publisher,developer):
             pair=(platform,key(name))
@@ -178,8 +182,9 @@ class Auditor:
 
     def check(self,g):
         name=g['name']
-        pair=(g['platform'],key(name))
+        pair=('PS5' if g['platform']=='PS5 Pro' else g['platform'],key(name))
         sources=dict(self.index.get(pair,{}))
+        if g.get('article') and 'Wikipédia' not in sources:sources['Wikipédia']=g['article']
         if g['platform']=='PC':
             file=self.folder/'steam'/(hashlib.sha256(pair[1].encode()).hexdigest()+'.json')
             if file.exists():
@@ -187,6 +192,8 @@ class Auditor:
                 except (OSError,ValueError):record={}
                 if record:sources['Steam']=record
         official=OFFICIAL.get((g['platform'],name.upper()))
+        if g.get('videos')==['sQiHO0V1y6Y']:sources={}
+        elif g['platform']=='PS5 Pro' and name.upper()=='STRANGER THAN HEAVEN':official=None
         if official:sources['Oficial']=dict(official[1],url=official[0])
         result,reasons=decide(sources)
         return dict(name=name,platform=g['platform'],values=result,reasons=reasons,sources=sources)

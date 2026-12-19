@@ -299,7 +299,7 @@ function showQueue(q,rows){
  $('queue').hidden=false
  $('queueState').textContent='Trials · '+(!q.times.length?'Desativado':q.paused?'Pausado':'Automático')
  $('queueNext').textContent=q.paused||!q.next?'':'Próximo · '+q.next
- $('queueStep').textContent=q.step||''
+ $('queueStep').textContent=[q.step,q.extra?'Extra · '+q.extra:''].filter(Boolean).join(' | ')
  $('batch').textContent=(q.batch||[]).slice(1).map(j=>j.time.slice(-5)+' · '+(j.ready?'Pronto':'Preparando')+' · '+j.label).join('\n')
  $('problem').textContent=q.alert||''
  $('hours').textContent=q.times.length?'Todos os dias · Brasília · '+q.times.join(' / '):'Sem horários ativos'

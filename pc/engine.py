@@ -1,4 +1,4 @@
-import maintenance, autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
+import releases, maintenance, autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,7 +28,7 @@ def write(p,value):
     tmp.replace(p)
     revision=secrets.token_hex(8)
 WIKI=read(HOME/'wikipedia.json',[])
-GAMES=catalog.merge(GAMES,WIKI)
+GAMES=catalog.merge(releases.library(GAMES,read(HOME/'ps-releases.json',{})),WIKI)
 AUDITOR=audit.Auditor(HOME)
 AUDITOR.build(GAMES,WIKI,save_report=__name__=='__main__')
 config=read(CONF,{})
@@ -95,6 +95,8 @@ def source(g,alternate):
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):
+    if g['platform']=='PS5 Pro':
+        return f"{g['name']} | PlayStation 5 Pro Gameplay\n{g['year']}\n\n#PS5Pro #Gameplay "
     title = ' - '.join(filter(None, (g['name'], g['platform'], g['year'])))
     if g.get('credit'):title+='\nCredit: '+g['credit']
     return f"{title}\n\n#{g['tag']} #Gameplay "
@@ -159,14 +161,15 @@ def render(g,alternate,keep_start=False,worker=False):
         else:
             import gameplay
             log('Escolhendo trecho por movimento, áudio e continuidade')
-            start=gameplay.best_start(FF,src,duration,previous)
+            start=gameplay.select_clip(FF,probe,src,duration,previous)
             if start is None:
                 # A decoder timeout must not stop the queue.
                 log('Análise indisponível · usando seleção de reserva')
                 start=random.uniform(min(span*.25,120),span-min(span*.15,60))
                 if alternate and abs(start-previous)<min(15,span/3):
                     start=span if previous<span/2 else 0
-        background(g,cover,work/"bg.ppm")
+        display=dict(g,platform="PlayStation 5 Pro") if g["platform"]=="PS5 Pro" else g
+        background(display,cover,work/"bg.ppm")
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=fps=60:start_time=0[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
         cmd=[FF,"-y","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(src),"-loop","1","-framerate","60","-i","bg.ppm"]
@@ -219,6 +222,7 @@ def details(g,refresh=False):
     return {**g,**{k:v for k,v in edits.items() if v}}
 
 def pair(g):
+    if g.get('variant'):return g['platform'],'yt:'+g['videos'][0]
     return g['platform'],catalog.identity(state.get('metadata',{}).get(g['id'],{}).get('name',g['name']))
 
 def published():
@@ -270,13 +274,13 @@ automation=autotrial.Queue(sys.modules[__name__]) if __name__=='__main__' else N
 
 def run(action,data):
     global busy
-    if busy or (automation and automation.data.get('building') and action in ('random','generate','alternate')):raise ValueError('Aguarde o processamento.')
+    if busy or (automation and (automation.data.get('building') or automation.data.get('extra')) and action in ('random','generate','alternate')):raise ValueError('Aguarde o processamento.')
     used=published() if action in ('generate','alternate','random') else set()
     if action=='random':
         # Older channel matches only affect random draws, never project progress.
         used.update(pair(g) for g in GAMES if g['id'] in state.get('prior_channel_matches',{}))
         used.update(pair(g) for g in GAMES if state['games'].get(g['id'],{}).get('file'))
-        pool=[g for g in GAMES if g['videos'] and pair(g) not in used]
+        pool=[g for g in GAMES if g['videos'] and not g.get('priority') and pair(g) not in used]
         if not pool:
             approved=state.get('trailers',{})
             pool=[with_trailer(g) for g in GAMES if not g['videos']
@@ -458,22 +462,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.reply(dict(error=str(e)),400)
     def log_message(self,*args):pass
 
-def update_catalog():
+def reload_catalog(db=None):
     global revision,AUDITOR
+    base=read(CAT,[])
+    if db is None:db=read(HOME/'ps-releases.json',{})
+    merged=catalog.merge(releases.library(base,db),WIKI)
+    checked=audit.Auditor(HOME)
+    checked.build(merged,WIKI)
+    GAMES[:]=merged
+    AUDITOR=checked
+    revision=secrets.token_hex(8)
+
+def update_catalog():
     if time.time()-CAT.stat().st_mtime<86400:return
     try:
         catalog.refresh(CAT)
-        additions=json.loads(CAT.read_text(encoding='utf8'))
-        with lock:
-            known={g['id']:g for g in GAMES if g['videos']}
-            known.update({g['id']:g for g in additions})
-        merged=catalog.merge(known.values(),WIKI)
-        checked=audit.Auditor(HOME)
-        checked.build(merged,WIKI)
-        with lock:
-            GAMES[:]=merged
-            AUDITOR=checked
-            revision=secrets.token_hex(8)
+        with lock:reload_catalog()
     except Exception as exc:
         (HOME/'refresh.log').write_text(str(exc),encoding='utf8')
 
@@ -491,6 +495,7 @@ def mobile():
 
 if __name__=='__main__':
     with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:
+        threading.Thread(target=releases.watch,args=(sys.modules[__name__],),daemon=True).start()
         threading.Thread(target=update_catalog,daemon=True).start()
         threading.Thread(target=mobile,daemon=True).start()
         threading.Thread(target=automation.loop,daemon=True).start()
