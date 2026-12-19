@@ -380,9 +380,9 @@ class ShortsTests(unittest.TestCase):
 
     def test_text(self):
         pro = dict(self.g, name='Stranger Than Heaven', platform='PS5 Pro', year='2026', tag='PS5Pro')
-        self.assertEqual(self.e.caption(pro), 'Stranger Than Heaven - PS5 Pro - 2026\n\n#PS5Pro #Gameplay ')
-        self.assertEqual(self.e.caption(self.g), 'Example - PS1 - 1995\n\n#PS1 #Gameplay ')
-        self.assertEqual(self.e.caption(dict(self.g,year='')), 'Example - PS1\n\n#PS1 #Gameplay ')
+        self.assertEqual(self.e.caption(pro), 'Stranger Than Heaven | PlayStation 5 Pro Gameplay | 2026\n\n#PS5Pro #Gameplay ')
+        self.assertEqual(self.e.caption(self.g), 'Example | PlayStation Gameplay | 1995\n\n#PS1 #Gameplay ')
+        self.assertEqual(self.e.caption(dict(self.g,year='')), 'Example | PlayStation Gameplay\n\n#PS1 #Gameplay ')
 
     def test_status_and_backup(self):
         e = self.e

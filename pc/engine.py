@@ -95,7 +95,10 @@ def source(g,alternate):
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):
-    title = ' - '.join(filter(None, (g['name'], g['platform'], g['year'])))
+    platform = {'PS1':'PlayStation', 'PS2':'PlayStation 2', 'PS3':'PlayStation 3',
+                'PS4':'PlayStation 4', 'PS5':'PlayStation 5', 'PS5 Pro':'PlayStation 5 Pro',
+                'Wii':'Nintendo Wii'}.get(g['platform'],g['platform'])
+    title = ' | '.join(filter(None, (g['name'], platform+' Gameplay', g['year'])))
     if g.get('credit'):title+='\nCredit: '+g['credit']
     return f"{title}\n\n#{g['tag']} #Gameplay "
 
