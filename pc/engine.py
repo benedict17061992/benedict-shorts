@@ -95,8 +95,6 @@ def source(g,alternate):
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):
-    if g['platform']=='PS5 Pro':
-        return f"{g['name']} | PlayStation 5 Pro Gameplay\n{g['year']}\n\n#PS5Pro #Gameplay "
     title = ' - '.join(filter(None, (g['name'], g['platform'], g['year'])))
     if g.get('credit'):title+='\nCredit: '+g['credit']
     return f"{title}\n\n#{g['tag']} #Gameplay "
@@ -168,8 +166,7 @@ def render(g,alternate,keep_start=False,worker=False):
                 start=random.uniform(min(span*.25,120),span-min(span*.15,60))
                 if alternate and abs(start-previous)<min(15,span/3):
                     start=span if previous<span/2 else 0
-        display=dict(g,platform="PlayStation 5 Pro") if g["platform"]=="PS5 Pro" else g
-        background(display,cover,work/"bg.ppm")
+        background(g,cover,work/"bg.ppm")
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=fps=60:start_time=0[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
         cmd=[FF,"-y","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(src),"-loop","1","-framerate","60","-i","bg.ppm"]
