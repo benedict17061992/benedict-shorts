@@ -21,6 +21,7 @@ Marcar [x] somente depois da renderização e conferência final. Registrar publ
 ## Franquias por console
 
 - [x] Every Need for Speed Game on PS2 — [Trial publicado em 20/12/2026](https://www.instagram.com/reel/DhLPabshk5s/), sem timestamps na legenda. A Meta confirmou que o Reel não foi compartilhado no feed no momento da publicação.
+  - [TikTok @benedictgameplays](https://www.tiktok.com/@benedictgameplays/video/7721426353853156660) — enviado em 20/12/2026 para todos. Em revisão no primeiro acompanhamento. Conferir o link antes de qualquer reenvio.
 - [ ] Every GTA Game on PS2
 - [ ] Every Burnout Game on PS2
 - [ ] Every Call of Duty Game on PS3
