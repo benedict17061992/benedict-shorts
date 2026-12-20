@@ -2,7 +2,7 @@
 
 ## Publicação dos especiais
 
-Priorizar retenção, crescimento no Instagram e monetização no Facebook. Para as próximas compilações, começar com 4 a 5 segundos por jogo e ajustar pela legibilidade e ritmo. Não prolongar o vídeo para atingir um minuto no TikTok. O objetivo de monetização por si só não altera os destinos de publicação.
+Priorizar retenção, crescimento no Instagram e monetização no Facebook. Nas próximas compilações usar exatamente 5 segundos por trecho, inclusive o primeiro e o último. Sete jogos duram 35 segundos e dez jogos duram 50 segundos. Não prolongar para o TikTok. O Facebook recebe os vídeos via Instagram, sem postagem direta adicional.
 
 Por orientação do usuário em 20/12/2026, publicar cada especial editorial finalizado no Instagram Trials, no TikTok @benedictgameplays e no X @benedict_plays. Usar a mesma versão final e legenda sem timestamps. Conferir o perfil e as postagens anteriores, registrar os links por rede e não duplicar envios. Rascunhos e prévias ficam fora. Gameplays individuais, inclusive os extras de lançamento do PS5 Pro, continuam somente no Instagram Trials. A distribuição dos especiais no TikTok e X é feita pelo assistente no navegador.
 

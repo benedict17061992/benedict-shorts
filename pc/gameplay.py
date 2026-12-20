@@ -153,7 +153,8 @@ def select_clip(ff,probe,path,duration,previous=None,*,preview=False):
                      '-o',str(Path(root)/'scan.%(ext)s')]
                 node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
                 if node.exists():cmd+=['--js-runtimes','node:'+str(node)]
-                subprocess.run(cmd+['https://www.youtube.com/watch?v='+path.stem],
+                import channel_download
+                subprocess.run(channel_download.command(cmd)+['https://www.youtube.com/watch?v='+path.stem],
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=150,check=True,
                                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                 for proxy in Path(root).glob('scan.*'):

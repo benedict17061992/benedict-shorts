@@ -1,4 +1,5 @@
 from gameplay import CLIP
+import channel_download
 import releases, maintenance, autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
@@ -82,17 +83,24 @@ def source(g,alternate):
         if path.stem==v:
             probe(path)
             return path
+    if automation and automation.download_wait():
+        raise ValueError(automation.download_wait())
     log("Baixando "+g['name'])
     node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
-    cmd=['yt-dlp','--no-playlist','--continue','--retries','10','--fragment-retries','10','-f','bestvideo+bestaudio/best','--merge-output-format','mkv','--no-progress','-o',str(CACHE/(v+'.%(ext)s'))]
+    cmd=['yt-dlp','--no-playlist','--continue','--retries','2','--fragment-retries','2','-f','bestvideo+bestaudio/best','--merge-output-format','mkv','--no-progress','-o',str(CACHE/(v+'.%(ext)s'))]
     if node.exists():cmd+=['--js-runtimes','node:'+str(node)]
     last_download=HOME/'download.log'
     if last_download.exists():last_download.replace(HOME/'download.previous.log')
     with last_download.open('w') as f:
         try:
-            subprocess.run(cmd+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
-        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            subprocess.run(channel_download.command(cmd)+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+            reason='Tempo de download esgotado' if isinstance(exc,subprocess.TimeoutExpired) else channel_download.reason(last_download)
+            if automation:
+                automation.download_failed(reason,v)
+                if automation.download_wait():raise ValueError(automation.download_wait()) from None
             raise ValueError('Falha no download do canal') from None
+    if automation:automation.download_ok()
     return next(p for p in originals(g) if p.stem==v)
 
 def caption(g):

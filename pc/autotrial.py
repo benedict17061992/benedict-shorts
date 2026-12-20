@@ -84,6 +84,7 @@ class Queue:
         when=job.get('slot') or next_slot(times,time.time(),d.get('last',0))
         space=shutil.disk_usage(self.e.HOME).free/1024**3
         storage=f'{space:.1f} GB livres · {d.get("freed",0)/1024**2:.0f} MB liberados pelo app'
+        if self.download_wait():storage+=' · '+self.download_wait()
         extra=d.get('extra',{})
         progress={'render':'Produzindo','upload':'Enviando','ready':'Pronto','sending':'Publicando','verify':'Verificando'}
         extra_text=(progress.get(extra.get('phase'),'')+' · '+extra.get('label','')+
@@ -105,6 +106,32 @@ class Queue:
             self.save()
             self.e.log(job['retry_note'])
 
+    def download_wait(self):
+        until=self.data.get('download_until',0)
+        if until>time.time():
+            return self.data['download_reason']+' · nova tentativa '+stamp(until)
+        return ''
+
+    def download_failed(self,reason,video):
+        with self.e.lock:
+            d=self.data
+            count=min(6,d.get('download_errors',0)+1)
+            d['download_errors']=count
+            if reason or count>=2:
+                delay=min(3600,300*2**(count-1))
+                d.update(download_reason=reason or 'Falhas consecutivas no download',
+                         download_until=time.time()+delay)
+            event=dict(time=stamp(time.time()),video=video,reason=reason or 'Falha no download')
+            d['download_log']=([event]+d.get('download_log',[]))[:30]
+            self.save()
+
+    def download_ok(self):
+        with self.e.lock:
+            if self.data.get('download_errors'):
+                for k in ('download_until','download_errors','download_reason'):
+                    self.data.pop(k,None)
+                self.save()
+
     def stock(self):
         return self.data.setdefault('stock',[])
 
@@ -123,7 +150,7 @@ class Queue:
         self.save()
 
     def reserved(self,gid):
-        return any(x.get('gid')==gid for x in self.stock()+self.data.get('later',[])+[self.data.get('building',{}),self.data.get('extra',{}),self.data.get('job',{})])
+        return any(x.get('gid')==gid for x in self.stock()+self.data.get('later',[])+[self.data.get('waiting_download',{}),self.data.get('building',{}),self.data.get('extra',{}),self.data.get('job',{})])
 
     def park(self,job,reason):
         d=self.data
@@ -151,13 +178,15 @@ class Queue:
                     e.log('Produção aguardando espaço. Fila de publicação ativa.')
                     return 120
                 if self.recover_transport():return 2
-                retry=self.candidate('render')
+                if self.download_wait():return 15
+                item=d.pop('waiting_download',None)
+                retry=None if item else self.candidate('render')
                 if retry:
                     gid=retry['gid']
                     item=dict(gid=gid,label=retry['label'],phase='render',
                               repair=retry['phase']=='opening' or bool(e.state['games'].get(gid,{}).get('file')))
                     self.reclaim(retry)
-                else:
+                elif not item:
                     pool=self.eligible()
                     if not pool:return 180
                     g=random.choice(pool)
@@ -174,6 +203,10 @@ class Queue:
             self.check(item)
         except Exception as exc:
             with e.lock:
+                if self.download_wait() and d.get('download_reason')!='Falhas consecutivas no download':
+                    d['waiting_download']=d.pop('building')
+                    self.save()
+                    return 15
                 if item.get('repair'):item['phase']='opening'
                 self.park(item,str(exc) if isinstance(exc,ValueError) else type(exc).__name__)
                 d.pop('building',None)
@@ -259,6 +292,7 @@ class Queue:
             times=self.options()
             if not times or d.get('paused') or e.busy or d.get('building'):return False
             job=d.get('extra')
+            if self.download_wait() and (not job or job['phase']=='render'):return False
             if not job:
                 for g in e.GAMES:
                     if not g.get('priority'):continue
@@ -320,6 +354,10 @@ class Queue:
             else:raise ValueError('Estado desconhecido')
         except Exception as exc:
             with e.lock:
+                if phase=='render' and self.download_wait():
+                    job['retry_note']=self.download_wait()
+                    self.save()
+                    return True
                 reason=str(exc)[:140] if isinstance(exc,(RuntimeError,ValueError)) else type(exc).__name__
                 count=job.get('retries',0)+1
                 if job['phase']=='sending' or count>=3:
@@ -559,8 +597,28 @@ class Queue:
                 self.step=''
                 e.busy=False
 
+    def restore_downloads(self):
+        d=self.data
+        if 'download_archive' in d:return
+        e=self.e
+        published=e.published()
+        archive={}
+        for gid,row in list(d.get('backup',{}).items()):
+            if (row.get('error')!='Erro: Falha no download do canal' or row.get('phase')!='render'
+                    or any(row.get(k) for k in ('extra','attempt','media','container'))
+                    or self.reserved(gid) or gid in e.state.get('prior_channel_matches',{})
+                    or any(h.get('gid')==gid for h in d.get('history',[]))):continue
+            info=e.state['games'].get(gid,{})
+            game=next((g for g in e.GAMES if g['id']==gid),None)
+            if not game or info.get('file') or info.get('state')=='published' or e.pair(game) in published:continue
+            archive[gid]=d['backup'].pop(gid)
+            for key in ('skipped','recovered'):d.get(key,{}).pop(gid,None)
+        d['download_archive']=archive
+        self.save()
+
     def loop(self):
         import threading
+        with self.e.lock:self.restore_downloads()
         threading.Thread(target=self.refill,daemon=True).start()
         while True:
             try:self.tick()

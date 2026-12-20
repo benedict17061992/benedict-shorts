@@ -237,6 +237,62 @@ class ShortsTests(unittest.TestCase):
         queue.data['backup']['1']['retry_after']=0
         self.assertEqual(queue.candidate('render')['gid'],'1')
 
+    def test_download_block_preserves_candidate_and_schedule(self):
+        import autotrial as q
+        import channel_download
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        queue=e.automation=q.Queue(e)
+        item=dict(gid='0',label='Example',phase='render')
+        queue.data.update(building=item,job=dict(gid='1',phase='ready',slot=123))
+        def denied(*args,**kwargs):
+            kwargs['stderr'].write('ERROR: Sign in to confirm you are not a bot')
+            kwargs['stderr'].flush()
+            raise subprocess.CalledProcessError(1,'yt-dlp')
+        with patch.object(e,'render',side_effect=lambda g,*a,**kw:e.source(g,False)), patch('subprocess.run',side_effect=denied) as run,patch.object(q.time,'time',return_value=100):
+            queue.produce()
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(queue.data['download_until'],400)
+            self.assertEqual(queue.data['waiting_download'],item)
+            self.assertNotIn('0',queue.data.get('backup',{}))
+            queue=q.Queue(e)
+            for _ in range(10):
+                queue.produce()
+                self.assertFalse(queue.priority())
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(queue.data['job']['phase'],'ready')
+            self.assertFalse(queue.data.get('paused'))
+        with patch.object(q.time,'time',return_value=401),patch.object(e,'render',return_value=True),patch.object(queue,'check'):
+            queue.download_ok()
+            queue.produce()
+            self.assertEqual(queue.stock()[0]['gid'],'0')
+            self.assertNotIn('waiting_download',queue.data)
+
+    def test_restore_downloads_once(self):
+        import autotrial as q
+        queue=q.Queue(self.e)
+        rows={str(i):dict(phase='render',error='Erro: Falha no download do canal') for i in range(3)}
+        rows['2']['extra']=True
+        queue.data.update(backup=rows,history=[dict(gid='1')],skipped={'0':10})
+        queue.restore_downloads()
+        self.assertEqual(set(rows),{'1','2'})
+        self.assertFalse(queue.data['skipped'])
+        self.assertIn('0',queue.data['download_archive'])
+        rows['0']=dict(rows['1'])
+        queue.restore_downloads()
+        self.assertIn('0',rows)
+
+    def test_download_backoff(self):
+        import autotrial as q
+        queue=q.Queue(self.e)
+        with patch.object(q.time,'time',return_value=100):
+            queue.download_failed('','first')
+            self.assertFalse(queue.download_wait())
+            for _ in range(10):queue.download_failed('','next')
+            self.assertEqual(queue.data['download_until'],3700)
+            queue.download_ok()
+            self.assertFalse(queue.download_wait())
+
     def test_stock_limit(self):
         import autotrial as q
         e=self.e
