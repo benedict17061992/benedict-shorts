@@ -15,7 +15,7 @@ class GameplayTests(unittest.TestCase):
             self.assertFalse(g.score(data[70:199])[0])
             for _ in range(8):
                 t=g.choose(options)
-                self.assertTrue(t<=.5 or t>=71)
+                self.assertTrue(t+g.CLIP<=65.5 or t>=71)
 
     def test_audio_and_opening(self):
         silent=(.8,0,False,False,True)
@@ -32,10 +32,10 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(g.choose([(True,90,1),(True,50,40)]),1)
 
     def test_alternate_and_short(self):
-        self.assertEqual(g.best_start(None,None,45),0)
+        self.assertEqual(g.best_start(None,None,g.CLIP-1),0)
         options=list(g.ranked([ACTIVE]*179,0,90,12))
         self.assertTrue(options)
-        self.assertTrue(all(abs(t-12)>=25/3 for _,_,t in options))
+        self.assertTrue(all(abs(t-12)>=min(15,(90-g.CLIP)/3) for _,_,t in options))
         with patch.object(g,'read',side_effect=TimeoutError):
             self.assertIsNone(g.best_start(None,None,90))
 

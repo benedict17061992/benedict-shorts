@@ -1,3 +1,4 @@
+from gameplay import CLIP
 import releases, maintenance, autotrial, trailers, gallery, gzip, catalog, re, hmac, audit
 import os, sys, json, shutil, subprocess, random, threading, secrets, time, urllib.request
 from pathlib import Path
@@ -151,7 +152,7 @@ def render(g,alternate,keep_start=False,worker=False):
             with Image.open(cover) as image:image.verify()
         src=source(g,alternate or keep_start);duration=probe(src)
         info=state["games"].get(g["id"],{})
-        span=max(0,duration-65)
+        span=max(0,duration-CLIP)
         previous=info.get('start',0) if alternate else None
         if alternate and not span:raise ValueError("O vídeo inteiro já foi usado.")
         if keep_start:
@@ -173,11 +174,11 @@ def render(g,alternate,keep_start=False,worker=False):
         filters=["[0:v]scale=1080:608:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,fps=fps=60:start_time=0[game]","[1:v]format=yuv420p[bg]","[bg][game]overlay=0:492:shortest=1[v]"]
         tmp=work/"output.mp4"
         cmd=[FF,"-y","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(src),"-loop","1","-framerate","60","-i","bg.ppm"]
-        cmd+=["-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0?","-t","65","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-progress","pipe:1","-nostats",str(tmp)]
+        cmd+=["-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0?","-t",str(CLIP),"-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-progress","pipe:1","-nostats",str(tmp)]
         log("Renderizando em 1080x1920 / 60 FPS...")
         with (HOME/"ffmpeg.log").open("w",encoding="utf-8") as errors:
             proc=subprocess.Popen(cmd,cwd=work,stdout=subprocess.PIPE,stderr=errors,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
-            total_us=max(1,min(65,duration)*1_000_000)
+            total_us=max(1,min(CLIP,duration)*1_000_000)
             with proc.stdout:
                 for line in proc.stdout:
                     if line.startswith("out_time_us="):
@@ -186,7 +187,7 @@ def render(g,alternate,keep_start=False,worker=False):
                             log(f"Renderizando: {min(99,int(elapsed*100/total_us))}%")
                         except ValueError:pass
             if proc.wait()!=0:raise RuntimeError("FFmpeg falhou. Consulte ffmpeg.log na pasta do Engine.")
-        if abs(probe(tmp)-min(duration,65))>0.3:raise RuntimeError("Renderizacao incompleta.")
+        if abs(probe(tmp)-min(duration,CLIP))>0.3:raise RuntimeError("Renderizacao incompleta.")
         verify_opening(FF,tmp)
         name=info.get('file') if alternate or keep_start else None
         with lock:
@@ -196,7 +197,7 @@ def render(g,alternate,keep_start=False,worker=False):
             else:
                 name=unique_name(g)
                 tmp.rename(output_path(name))
-            state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"source_file":src.name,"state":"generated"}
+            state["games"][g["id"]]={"file":name,"start":start,"video":src.stem,"clip_seconds":CLIP,"source_file":src.name,"state":"generated"}
             write(STATE,state)
         freed=maintenance.discard_download(sys.modules[__name__],g['id']) if automation else 0
         if freed:

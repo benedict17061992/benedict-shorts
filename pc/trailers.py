@@ -1,6 +1,7 @@
 """Search public metadata only. Video use requires a separate explicit confirmation."""
 import json
 import re
+from gameplay import CLIP
 import subprocess
 import time
 from pathlib import Path
@@ -51,13 +52,13 @@ def search(home,g):
     raw=subprocess.check_output(['yt-dlp','--no-warnings','--flat-playlist','--dump-json',query],
           encoding='utf8',timeout=45,creationflags=subprocess.CREATE_NO_WINDOW,stderr=subprocess.PIPE)
     items=[item for line in raw.splitlines() if (item:=candidate(g,json.loads(line)))]
-    items.sort(key=lambda x:(x['gameplay'],x['explicit'],(x['duration'] or 0)>=65),reverse=True)
+    items.sort(key=lambda x:(x['gameplay'],x['explicit'],(x['duration'] or 0)>=CLIP),reverse=True)
     save(file,dict(name=g['name'],platform=g['platform'],items=items))
     return items
 
 def best_start(ff,src,duration,previous=None):
     # Sample at 2 fps. Favour sustained motion, penalize fades, cards and abrupt cuts.
-    span=max(0,duration-65)
+    span=max(0,duration-CLIP)
     if not span:return 0
     raw=subprocess.check_output([ff,'-v','error','-i',str(src),'-an','-vf','fps=2,scale=96:54,format=gray',
         '-f','rawvideo','-'],creationflags=subprocess.CREATE_NO_WINDOW)
@@ -73,7 +74,7 @@ def best_start(ff,src,duration,previous=None):
         last=frame
     def score(t):
         start=int(2*t)
-        return scores[min(len(scores)-1,start+130)]-scores[start]-max(0,5-t)-max(0,7-span+t)
+        return scores[min(len(scores)-1,start+2*CLIP)]-scores[start]-max(0,5-t)-max(0,7-span+t)
     choices=[i/2 for i in range(int(span*2)+1) if i<len(scores)]
     if previous is not None:
         choices=[t for t in choices if abs(t-previous)>=min(15,span/2)]

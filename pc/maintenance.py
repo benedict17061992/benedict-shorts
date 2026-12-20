@@ -69,7 +69,7 @@ def discard_download(e,gid):
         if final.samefile(path) or final.resolve().parent!=e.OUT.resolve():return 0
         if final.stat().st_mtime_ns<path.stat().st_mtime_ns:return 0
         verify_media(e,final)
-        if abs(e.probe(final)-min(65,e.probe(path)))>0.3:return 0
+        if abs(e.probe(final)-min(info.get('clip_seconds',65),e.probe(path)))>0.3:return 0
         return remove(path,e.CACHE,final.stat().st_mtime)
     except (OSError,ValueError,StopIteration,KeyError,RuntimeError,subprocess.SubprocessError):
         return 0

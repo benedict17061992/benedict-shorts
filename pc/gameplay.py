@@ -6,7 +6,7 @@ import subprocess
 import time
 from PIL import Image, ImageChops, ImageStat
 
-CLIP = 65
+CLIP = 30
 BLOCK = 90
 SIZE = (96, 54)
 RATE = 4000
@@ -83,14 +83,14 @@ def score(window):
     value = 40*sum(motion)/n + 25*sum(sound)/n + 20*continuity + 15*hook
     if any(blank[:6]):value -= 35
     value -= 2*max(0,freeze-2)+max(0,longest(quiet)-6)+3*sum(blank)
-    # Prefer a clean 65 seconds even when a louder clip has a loading screen.
+    # Prefer a clean segment even when a louder clip has a loading screen.
     clean = not any(blank[:6]) and longest(blank)<2 and freeze<6 and longest(quiet)<12
     return clean,value
 
 
 def ranked(data, offset, duration, previous):
     span = duration-CLIP
-    # 130 frames yield 129 adjacent frame differences.
+    # One adjacent frame difference per pair of samples.
     count = 2*CLIP-1
     for i in range(len(data)-count+1):
         start = offset+i/2

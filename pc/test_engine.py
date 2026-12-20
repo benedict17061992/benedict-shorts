@@ -617,7 +617,7 @@ class ShortsTests(unittest.TestCase):
             e.render(g,duration==90)
             self.assertTrue(e.status.startswith('Short pronto'),e.status)
             out=e.OUT/'Example - PS2.mp4'
-            self.assertAlmostEqual(e.probe(out),min(65,duration),delta=.2)
+            self.assertAlmostEqual(e.probe(out),min(30,duration),delta=.2)
             streams=json.loads(subprocess.check_output([e.PROBE,'-v','error','-show_streams','-of','json',str(out)]))['streams']
             self.assertEqual((streams[0]['width'],streams[0]['height'],streams[0]['r_frame_rate']),(1080,1920,'60/1'))
             self.assertEqual(streams[1]['codec_type'],'audio')
