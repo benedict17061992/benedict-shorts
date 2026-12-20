@@ -1,5 +1,9 @@
 # Benedict Shorts — especiais
 
+## Publicação dos especiais
+
+Por orientação do usuário em 20/12/2026, publicar cada especial editorial finalizado no Instagram Trials, no TikTok @benedictgameplays e no X @benedict_plays. Usar a mesma versão final e legenda sem timestamps. Conferir o perfil e as postagens anteriores, registrar os links por rede e não duplicar envios. Rascunhos e prévias ficam fora. Gameplays individuais, inclusive os extras de lançamento do PS5 Pro, continuam somente no Instagram Trials. A distribuição dos especiais no TikTok e X é feita pelo assistente no navegador.
+
 Marcar [x] somente depois da renderização e conferência final. Registrar publicação separadamente com o link confirmado. Priorizar um jogo por vez. Evitar tela dividida sem percursos equivalentes. Conferir títulos, ordem e fontes antes de produzir.
 
 ## Concluídos anteriormente
@@ -22,6 +26,7 @@ Marcar [x] somente depois da renderização e conferência final. Registrar publ
 
 - [x] Every Need for Speed Game on PS2 — [Trial publicado em 20/12/2026](https://www.instagram.com/reel/DhLPabshk5s/), sem timestamps na legenda. A Meta confirmou que o Reel não foi compartilhado no feed no momento da publicação.
   - [TikTok @benedictgameplays](https://www.tiktok.com/@benedictgameplays/video/7721426353853156660) — publicado em 20/12/2026 às 13h38. Visibilidade pública confirmada após a revisão.
+  - [X @benedict_plays](https://x.com/benedict_plays/status/2134711730760560740) — publicação confirmada no perfil em 20/12/2026.
 - [ ] Every GTA Game on PS2
 - [ ] Every Burnout Game on PS2
 - [ ] Every Call of Duty Game on PS3
