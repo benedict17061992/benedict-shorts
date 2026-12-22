@@ -284,6 +284,36 @@ class ShortsTests(unittest.TestCase):
             self.assertEqual(queue.stock()[0]['gid'],'0')
             self.assertNotIn('waiting_download',queue.data)
 
+    def test_rotate_after_third_download(self):
+        import autotrial as q
+        e=self.e
+        e.config['trials']=dict(times=['09:00'],temporary_link=True)
+        queue=e.automation=q.Queue(e)
+        queue.data['building']=dict(gid='0',label='Example',phase='render')
+        def deny(cmd,**kw):
+            kw['stderr'].write('ERROR: Sign in to confirm you are not a bot')
+            raise subprocess.CalledProcessError(1,'yt-dlp')
+        with patch.object(e,'render',side_effect=lambda g,*a,**kw:e.source(g,False)), patch('subprocess.run',side_effect=deny) as run,patch.object(q.time,'time',return_value=100) as now:
+            queue.produce()
+            self.assertEqual(run.call_count,2)
+            queue=e.automation=q.Queue(e)
+            now.return_value=399
+            queue.produce()
+            self.assertEqual(run.call_count,2)
+            now.return_value=401
+            queue.produce()
+            self.assertEqual(run.call_count,3)
+            self.assertEqual(len({x.args[0][-1] for x in run.call_args_list}),1)
+            self.assertNotIn('waiting_download',queue.data)
+            self.assertNotIn('0',queue.data.get('backup',{}))
+            self.assertFalse(queue.download_wait())
+            with patch.object(e,'details',return_value=dict(year=1999,publisher='A',developer='B',name='Other')):
+                self.assertNotIn(self.g,queue.eligible())
+                queue.produce()
+                self.assertEqual(queue.data['waiting_download']['gid'],'1')
+                now.return_value=4002
+                self.assertIn(self.g,queue.eligible())
+
     def test_restore_downloads_once(self):
         import autotrial as q
         queue=q.Queue(self.e)

@@ -9,6 +9,7 @@ import subprocess
 import time
 import trial
 import maintenance
+import channel_download
 import daily
 from gameplay import CLIP
 
@@ -109,16 +110,33 @@ class Queue:
 
     def download_wait(self):
         until=self.data.get('download_until',0)
+        # The legacy queue held login failures for up to an hour.
+        waiting=self.data.get('waiting_download')
+        if (waiting and not waiting.get('retry_video') and self.data.get('download_errors',0)>=5
+                and self.data.get('download_reason')==channel_download.LOGIN):
+            until-=3300
         if until>time.time():
             return self.data['download_reason']+' · nova tentativa '+stamp(until)
         return ''
 
-    def download_failed(self,reason,video):
+    def download_failed(self,reason,video,*,stock=False):
         with self.e.lock:
             d=self.data
             count=min(6,d.get('download_errors',0)+1)
             d['download_errors']=count
-            if reason or count>=2:
+            if stock:
+                item=d['building']
+                final=bool(item.get('retry_video'))
+                item['retry_video']=video
+                item['download_state']='rotate' if final else 'wait'
+                delay=300
+                if final:
+                    d['failed_games']=d.get('failed_games',0)+1
+                    delay=3600 if d['failed_games']>=3 else 0
+                if reason==channel_download.LIMIT:delay=3600
+                d.update(download_reason=reason or 'Falha no download do canal',
+                         download_until=time.time()+delay)
+            elif reason or count>=2:
                 delay=min(3600,300*2**(count-1))
                 d.update(download_reason=reason or 'Falhas consecutivas no download',
                          download_until=time.time()+delay)
@@ -129,7 +147,7 @@ class Queue:
     def download_ok(self):
         with self.e.lock:
             if self.data.get('download_errors'):
-                for k in ('download_until','download_errors','download_reason'):
+                for k in ('download_until','download_errors','download_reason','failed_games'):
                     self.data.pop(k,None)
                 self.save()
 
@@ -167,12 +185,30 @@ class Queue:
         d['failures_log']=([row]+d.get('failures_log',[]))[:40]
         self.e.log('Em revisão · '+job['label']+' · '+reason[:100])
 
+    def rotate_download(self,item):
+        d=self.data
+        gid=item['gid']
+        if item.get('repair') or self.e.state['games'].get(gid,{}).get('file'):
+            item['phase']='opening'
+            self.park(item,'Falha no download do canal')
+        else:
+            d.setdefault('skipped',{})[gid]=time.time()+3600
+        d.pop('building',None)
+        self.save()
+        self.e.log('Download adiado por 1 h: '+item['label'])
+        return 2
+
     def produce(self):
         e=self.e
         d=self.data
         with e.lock:
             if not self.options() or d.get('paused') or e.busy:return 15
             item=d.get('building')
+            if item and item.get('download_state')=='rotate':return self.rotate_download(item)
+            if item and item.get('download_state')=='wait':
+                d['waiting_download']=d.pop('building')
+                item=None
+                self.save()
             if not item:
                 if len(self.stock())>=12:return 15
                 if shutil.disk_usage(e.HOME).free<5*1024**3:
@@ -181,6 +217,11 @@ class Queue:
                 if self.recover_transport():return 2
                 if self.download_wait():return 15
                 item=d.pop('waiting_download',None)
+                if item:
+                    item.pop('download_state',None)
+                    if not item.get('retry_video') and d.get('download_log'):
+                        video=d['download_log'][0]['video']
+                        if video in e.game(item['gid'])['videos']:item['retry_video']=video
                 retry=None if item else self.candidate('render')
                 if retry:
                     gid=retry['gid']
@@ -204,7 +245,8 @@ class Queue:
             self.check(item)
         except Exception as exc:
             with e.lock:
-                if self.download_wait() and d.get('download_reason')!='Falhas consecutivas no download':
+                if item.get('download_state')=='rotate':return self.rotate_download(item)
+                if item.get('download_state')=='wait' or self.download_wait():
                     d['waiting_download']=d.pop('building')
                     self.save()
                     return 15

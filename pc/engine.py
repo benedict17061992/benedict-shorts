@@ -77,7 +77,10 @@ def selected_original(g):
 
 def source(g,alternate):
     info=state['games'].get(g['id'],{})
-    v=info.get('video') if alternate else None
+    building=automation.data.get('building',{}) if automation else {}
+    stock=building.get('gid')==g['id']
+    retry=building.get('retry_video') if stock else None
+    v=retry or (info.get('video') if alternate else None)
     if v not in g['videos']:v=random.choice([p.stem for p in originals(g)] or g['videos'])
     for path in originals(g):
         if path.stem==v:
@@ -98,11 +101,13 @@ def source(g,alternate):
             break
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
             reason='Tempo de download esgotado' if isinstance(exc,subprocess.TimeoutExpired) else channel_download.reason(last_download)
-            if attempt==0 and reason==channel_download.LOGIN and not (automation and automation.data.get('download_errors')):
-                log('YouTube pediu login. Repetindo o download.')
+            if attempt==0 and not retry and not isinstance(exc,subprocess.TimeoutExpired) and (
+                    (stock and reason!=channel_download.LIMIT) or
+                    (reason==channel_download.LOGIN and not (automation and automation.data.get('download_errors')))):
+                log('Repetindo o download do mesmo gameplay.')
                 continue
             if automation:
-                automation.download_failed(reason,v)
+                automation.download_failed(reason,v,stock=stock)
                 if automation.download_wait():raise ValueError(automation.download_wait()) from None
             raise ValueError('Falha no download do canal') from None
     if automation:automation.download_ok()
