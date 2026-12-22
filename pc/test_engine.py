@@ -237,6 +237,22 @@ class ShortsTests(unittest.TestCase):
         queue.data['backup']['1']['retry_after']=0
         self.assertEqual(queue.candidate('render')['gid'],'1')
 
+    def test_login_retry_same_source(self):
+        import autotrial
+        e=self.e
+        queue=e.automation=autotrial.Queue(e)
+        calls=[]
+        def fetch(cmd,**kwargs):
+            calls.append(cmd[-1])
+            if len(calls)==1:
+                kwargs['stderr'].write('ERROR: Sign in to confirm you are not a bot')
+                raise subprocess.CalledProcessError(1,'yt-dlp')
+            (e.CACHE/(cmd[-1].split('=')[-1]+'.mp4')).touch()
+        with patch('subprocess.run',side_effect=fetch):
+            self.assertTrue(e.source(self.g,False).exists())
+        self.assertEqual(calls,[calls[0]]*2)
+        self.assertFalse(queue.data.get('download_errors'))
+
     def test_download_block_preserves_candidate_and_schedule(self):
         import autotrial as q
         import channel_download
@@ -251,7 +267,7 @@ class ShortsTests(unittest.TestCase):
             raise subprocess.CalledProcessError(1,'yt-dlp')
         with patch.object(e,'render',side_effect=lambda g,*a,**kw:e.source(g,False)), patch('subprocess.run',side_effect=denied) as run,patch.object(q.time,'time',return_value=100):
             queue.produce()
-            self.assertEqual(run.call_count,1)
+            self.assertEqual(run.call_count,2)
             self.assertEqual(queue.data['download_until'],400)
             self.assertEqual(queue.data['waiting_download'],item)
             self.assertNotIn('0',queue.data.get('backup',{}))
@@ -259,7 +275,7 @@ class ShortsTests(unittest.TestCase):
             for _ in range(10):
                 queue.produce()
                 self.assertFalse(queue.priority())
-            self.assertEqual(run.call_count,1)
+            self.assertEqual(run.call_count,2)
             self.assertEqual(queue.data['job']['phase'],'ready')
             self.assertFalse(queue.data.get('paused'))
         with patch.object(q.time,'time',return_value=401),patch.object(e,'render',return_value=True),patch.object(queue,'check'):

@@ -2,6 +2,8 @@
 from pathlib import Path
 import sys
 
+LOGIN = 'YouTube pediu confirmação de login'
+
 
 def command(args):
     # Use the local Benedict Auto installation without starting its Facebook
@@ -18,7 +20,7 @@ def reason(log):
         f.seek(max(0,log.stat().st_size-16384))
         tail=f.read().lower()
     if b'not a bot' in tail or b'sign in to confirm' in tail:
-        return 'YouTube pediu confirmação de login'
+        return LOGIN
     if b'http error 429' in tail or b'too many requests' in tail or b'rate-limit' in tail:
         return 'Limite de solicitações do YouTube'
     if b'http error 403' in tail:

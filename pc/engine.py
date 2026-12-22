@@ -90,12 +90,17 @@ def source(g,alternate):
     cmd=['yt-dlp','--no-playlist','--continue','--retries','2','--fragment-retries','2','-f','bestvideo+bestaudio/best','--merge-output-format','mkv','--no-progress','-o',str(CACHE/(v+'.%(ext)s'))]
     if node.exists():cmd+=['--js-runtimes','node:'+str(node)]
     last_download=HOME/'download.log'
-    if last_download.exists():last_download.replace(HOME/'download.previous.log')
-    with last_download.open('w') as f:
+    for attempt in range(2):
+        if last_download.exists():last_download.replace(HOME/'download.previous.log')
         try:
-            subprocess.run(channel_download.command(cmd)+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
+            with last_download.open('w') as f:
+                subprocess.run(channel_download.command(cmd)+['https://www.youtube.com/watch?v='+v],stdout=f,stderr=f,check=True,timeout=2100,creationflags=subprocess.CREATE_NO_WINDOW)
+            break
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
             reason='Tempo de download esgotado' if isinstance(exc,subprocess.TimeoutExpired) else channel_download.reason(last_download)
+            if attempt==0 and reason==channel_download.LOGIN and not (automation and automation.data.get('download_errors')):
+                log('YouTube pediu login. Repetindo o download.')
+                continue
             if automation:
                 automation.download_failed(reason,v)
                 if automation.download_wait():raise ValueError(automation.download_wait()) from None
