@@ -110,11 +110,6 @@ class Queue:
 
     def download_wait(self):
         until=self.data.get('download_until',0)
-        # The legacy queue held login failures for up to an hour.
-        waiting=self.data.get('waiting_download')
-        if (waiting and not waiting.get('retry_video') and self.data.get('download_errors',0)>=5
-                and self.data.get('download_reason')==channel_download.LOGIN):
-            until-=3300
         if until>time.time():
             return self.data['download_reason']+' · nova tentativa '+stamp(until)
         return ''
@@ -661,7 +656,14 @@ class Queue:
 
     def loop(self):
         import threading
-        with self.e.lock:self.restore_downloads()
+        with self.e.lock:
+            self.restore_downloads()
+            d=self.data
+            if (d.get('waiting_download') and d.get('download_errors',0)>=5
+                    and d.get('download_reason')==channel_download.LOGIN and 'failed_games' not in d):
+                d['download_until']=max(0,d.get('download_until',0)-3300)
+                d['failed_games']=0
+                self.save()
         threading.Thread(target=self.refill,daemon=True).start()
         while True:
             try:self.tick()
