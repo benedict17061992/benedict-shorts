@@ -10,12 +10,12 @@ MENU=(0,.9,True,False,False)
 class GameplayTests(unittest.TestCase):
     def test_loading_and_menu(self):
         for pause in (BLANK,MENU):
-            data=[ACTIVE]*130+[pause]*12+[ACTIVE]*130
-            options=list(g.ranked(data,0,136,None))
-            self.assertFalse(g.score(data[70:199])[0])
+            data=[ACTIVE]*330+[pause]*12+[ACTIVE]*330
+            options=list(g.ranked(data,0,336,None))
+            self.assertFalse(g.score(data[170:469])[0])
             for _ in range(8):
                 t=g.choose(options)
-                self.assertTrue(t+g.CLIP<=65.5 or t>=71)
+                self.assertTrue(t+g.CLIP<=165.5 or t>=171)
 
     def test_audio_and_opening(self):
         silent=(.8,0,False,False,True)
@@ -33,11 +33,11 @@ class GameplayTests(unittest.TestCase):
 
     def test_alternate_and_short(self):
         self.assertEqual(g.best_start(None,None,g.CLIP-1),0)
-        options=list(g.ranked([ACTIVE]*179,0,90,12))
+        options=list(g.ranked([ACTIVE]*419,0,210,12))
         self.assertTrue(options)
-        self.assertTrue(all(abs(t-12)>=min(15,(90-g.CLIP)/3) for _,_,t in options))
+        self.assertTrue(all(abs(t-12)>=min(15,(210-g.CLIP)/3) for _,_,t in options))
         with patch.object(g,'read',side_effect=TimeoutError):
-            self.assertIsNone(g.best_start(None,None,90))
+            self.assertIsNone(g.best_start(None,None,210))
 
     def test_audio_variation_and_no_audio(self):
         import array
@@ -57,8 +57,8 @@ class GameplayTests(unittest.TestCase):
                 self.assertLessEqual(start+length,duration)
 
     def test_second_pass_only_when_needed(self):
-        blocks=[(120,90),(650,90)]
-        with patch.object(g,'samples',return_value=blocks),patch.object(g,'read',return_value=b''),patch.object(g,'features',side_effect=[[BLANK]*179,[MENU]*179,[ACTIVE]*179]) as scan:
+        blocks=[(120,210),(650,210)]
+        with patch.object(g,'samples',return_value=blocks),patch.object(g,'read',return_value=b''),patch.object(g,'features',side_effect=[[BLANK]*419,[MENU]*419,[ACTIVE]*419]) as scan:
             t=g.best_start(None,None,1000)
             self.assertEqual(scan.call_count,3)
-            self.assertTrue(t<120 or 210<=t<650 or t>=740)
+            self.assertTrue(t<120 or 330<=t<650 or t>=860)

@@ -10,6 +10,7 @@ import time
 import trial
 import maintenance
 import daily
+from gameplay import CLIP
 
 BRT=dt.timezone(dt.timedelta(hours=-3))
 LEAD=3600
@@ -36,7 +37,7 @@ def verify_media(e,path):
     video=next(s for s in out['streams'] if s['codec_type']=='video')
     if ((video['width'],video['height'],video['r_frame_rate'])!=(1080,1920,'60/1')
         or not any(s['codec_type']=='audio' for s in out['streams'])
-        or not 0<float(out['format']['duration'])<=65.3):
+        or not 0<float(out['format']['duration'])<=CLIP + .3):
         raise ValueError('Vídeo fora do padrão')
 
 

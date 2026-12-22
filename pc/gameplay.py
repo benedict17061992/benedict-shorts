@@ -6,8 +6,8 @@ import subprocess
 import time
 from PIL import Image, ImageChops, ImageStat
 
-CLIP = 30
-BLOCK = 90
+CLIP = 150
+BLOCK = CLIP + 60
 SIZE = (96, 54)
 RATE = 4000
 
@@ -18,10 +18,10 @@ def samples(duration):
         return [(0, duration)]
     start = min(120, (duration-CLIP)*.25)
     end = duration-min(60, (duration-CLIP)*.15)
-    width = (end-start)/5
+    width = (end-start)/2
     if width < BLOCK:
         return [(start,end-start)]
-    return [(start+i*width+random.uniform(0,width-BLOCK),BLOCK) for i in range(5)]
+    return [(start+i*width+random.uniform(0,width-BLOCK),BLOCK) for i in range(2)]
 
 
 def read(ff, path, start, length, args, deadline):

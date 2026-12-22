@@ -662,22 +662,24 @@ class ShortsTests(unittest.TestCase):
     def test_media(self):
         e = self.e
         e.state['metadata']={'1':dict(year='1995',publisher='Publisher',developer='Studio')}
-        for duration in (2, 90):
+        for duration in (2, 180):
             path = e.CACHE/'other.mkv'
             subprocess.run([e.FF,'-v','error','-y','-f','lavfi','-i','testsrc2=s=160x90:r=10',
                             '-f','lavfi','-i','sine=frequency=440','-t',str(duration),
                             '-c:v','libx264','-preset','ultrafast','-c:a','aac',str(path)],check=True)
             g = e.game('1')
-            if duration==90:
+            if duration==180:
                 e.state['games']['1']['start']=0
-            e.render(g,duration==90)
+            e.render(g,duration==180)
             self.assertTrue(e.status.startswith('Short pronto'),e.status)
             out=e.OUT/'Example - PS2.mp4'
-            self.assertAlmostEqual(e.probe(out),min(30,duration),delta=.2)
+            import autotrial
+            autotrial.verify_media(e,out)
+            self.assertAlmostEqual(e.probe(out),min(150,duration),delta=.2)
             streams=json.loads(subprocess.check_output([e.PROBE,'-v','error','-show_streams','-of','json',str(out)]))['streams']
             self.assertEqual((streams[0]['width'],streams[0]['height'],streams[0]['r_frame_rate']),(1080,1920,'60/1'))
             self.assertEqual(streams[1]['codec_type'],'audio')
-            if duration==90:self.assertGreater(e.state['games']['1']['start'],0)
+            if duration==180:self.assertGreater(e.state['games']['1']['start'],0)
             self.assertEqual(list(e.OUT.iterdir()),[out])
 
 
