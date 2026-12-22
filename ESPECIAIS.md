@@ -1,5 +1,7 @@
 # Benedict Shorts — especiais
 
+[Catálogo de pautas e jogos](CATALOGO-ESPECIAIS.md) · Produção acompanhada, fora da fila diária.
+
 ## Publicação dos especiais
 
 Priorizar retenção, crescimento no Instagram e monetização no Facebook. Nas próximas compilações usar exatamente 5 segundos por trecho, inclusive o primeiro e o último. Sete jogos duram 35 segundos e dez jogos duram 50 segundos. Não prolongar para o TikTok. O Facebook recebe os vídeos via Instagram, sem postagem direta adicional.
